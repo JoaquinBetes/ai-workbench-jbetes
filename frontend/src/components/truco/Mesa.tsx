@@ -186,7 +186,6 @@ export default function Mesa({ activa }: { activa: boolean }) {
               </li>
             ))}
           </ul>
-          <p className="hint">El agente que aprende llega en la entrega T2; por ahora, dos políticas fijas.</p>
         </Seccion>
         <Seccion titulo="A cuántos">
           <Segmentado

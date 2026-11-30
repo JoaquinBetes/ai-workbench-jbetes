@@ -1,4 +1,4 @@
-"""Políticas fijas: los rivales contra los que se juega (y se mide) en la entrega T1.
+"""Políticas fijas: los rivales contra los que se juega y se mide.
 
 Una política es una función `(observacion, rng) -> accion`. Recibe solo lo que el
 jugador puede ver (`Mano.observacion`), nunca las cartas del rival.

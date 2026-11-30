@@ -1,4 +1,4 @@
-// Cliente del Truco (aprendizaje por refuerzo, entrega T1): la mesa, el historial
+// Cliente del Truco (aprendizaje por refuerzo): la mesa, el historial
 // y la predicción por Monte Carlo.
 
 export type Carta = [number, string];

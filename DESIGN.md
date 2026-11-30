@@ -248,13 +248,19 @@ Tres voces, cada una con un trabajo:
 ## Texto
 
 - Español rioplatense, voseo. Botones con verbo y objeto ("Ejecutar 10 veces").
+- **La interfaz habla de lo que está en pantalla, nunca del plan de trabajo.** Nada de "esto llega
+  en la próxima entrega", "etapa 2" ni otras referencias a la hoja de ruta o a las conversaciones
+  en las que se construyó: quien entra no tiene por qué saber que hay etapas. Los textos explican
+  los datos y lo que se está haciendo. (Los capítulos del libro sí pueden aparecer: son el tema.)
+  Por qué: el dueño lo pidió al ver un aviso de "la entrega T2" en la mesa de Truco.
+  <!-- 2026-11-30: "No pongas en el texto de la interfaz gráfica cosas como, no, esto lo hacemos en la etapa que viene o en la etapa 3, 4... Allá en la interfaz gráfica poné lo que tiene que ver con los datos que se manejan o con lo que se está haciendo en el momento. Pero alguien que entre ahí no tiene por qué saber que hay una etapa 2, 3 o lo que fuera." -->
 - Placeholders cortos; las instrucciones largas van en el estado vacío, no en el campo.
 
 ## Comprobaciones
 
 | Qué | Cómo |
 |---|---|
-| Glow, degradado en texto, tema claro, japonés, colores crudos, tintas desincronizadas, texto en colores de decoración, tags con tooltip | `cd frontend && npm run lint:diseno` |
+| Glow, degradado en texto, tema claro, japonés, colores crudos, tintas desincronizadas, texto en colores de decoración, tags con tooltip, referencias a la hoja de ruta | `cd frontend && npm run lint:diseno` |
 | Accesibilidad (WCAG 2.2 AA y buenas prácticas) | axe-core en cada vista, vacía y con resultados: 0 problemas |
 | Paleta de gráficos | validador de la skill de dataviz, modo oscuro, contra `--panel` |
 | Contraste, foco, toque, desbordes | checker de consistencia de la skill de taste a 1440, 390 y 320 |

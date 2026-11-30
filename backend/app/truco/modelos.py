@@ -2,7 +2,7 @@
 
 Cada mano guarda las cartas de los dos, todo lo que pasó (los eventos del motor, con
 jugador 0 = vos y 1 = el rival) y los puntos. Es la experiencia de la que va a
-aprender el agente en la entrega T2.
+aprender el agente.
 """
 
 from datetime import datetime

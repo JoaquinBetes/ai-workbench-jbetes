@@ -44,6 +44,11 @@ const REGLAS = [
     patron: /className="tag[^"]*"[^>]*data-tip|data-tip[^>]*className="tag/,
   },
   {
+    nombre: "sin-hoja-de-ruta",
+    regla: "DESIGN.md › Texto: la interfaz no menciona entregas, etapas ni lo que viene después",
+    patron: /\b(entrega|etapa)s?\s+(T?\d|siguiente|que viene|pr[oó]xima)|pr[oó]xima\s+(entrega|etapa)|\bllega(rá)? en (la|el|los) (entrega|etapa|cap[ií]tulo)/i,
+  },
+  {
     nombre: "sin-tema-claro",
     regla: "DESIGN.md › Color: solo modo oscuro",
     patron: /prefers-color-scheme:\s*light|data-theme=["']light/,

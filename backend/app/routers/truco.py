@@ -1,4 +1,4 @@
-"""Truco (aprendizaje por refuerzo, entrega T1): la mesa y la predicción por Monte Carlo.
+"""Truco (aprendizaje por refuerzo): la mesa y la predicción por Monte Carlo.
 
 Mesa (vos sos el jugador 0; el rival, el 1)
   GET    /truco/rivales                     políticas disponibles para el rival
