@@ -46,6 +46,9 @@ ai-workbench-jbetes/
 │           └── truco.py        /api/truco/partidos        la mesa: jugar contra una política fija
 │                               POST /api/truco/montecarlo V(s) por Monte Carlo (SSE)
 │                               POST /api/truco/entrenar   entrenar un agente (SSE)
+│                               POST /api/truco/faroles    mapa de cantos y faroles
+│                               POST /api/truco/explotar   explotabilidad (SSE)
+│                               POST /api/truco/offpolicy  importance sampling (SSE)
 ├── frontend/
 │   ├── package.json
 │   ├── vite.config.ts          en desarrollo reenvía /api al backend
@@ -110,7 +113,7 @@ diferencia temporal) y se aplican a un problema propio: el Truco argentino.
 
 - [x] **T1 — El motor y la mesa:** reglas del truco escritas desde cero (sin Gym) con tests, mesa para jugar contra políticas fijas, manos guardadas en Postgres y predicción de V(s) por Monte Carlo
 - [x] **T2 — El agente aprende:** tablas Q entrenadas con control Monte Carlo, SARSA o Q-Learning, contra sí mismo o contra una política fija; curvas de aprendizaje, fotos del agente para jugarle y Q(s,a) de cada decisión en la mesa
-- [ ] **T3 — Mentir:** faroles, política estocástica, cuánto se puede explotar a un agente
+- [x] **T3 — Mentir:** políticas estocásticas (temperatura y azar), mapa de cantos y faroles, explotabilidad comparada y evaluación off-policy con importance sampling
 - [ ] **T4 — Contra el LLM:** `qwen3:8b` juega con salidas estructuradas; torneo con Elo
 - [ ] **T5 — Red neuronal en la GPU:** partido completo a 30, con falta envido
 
@@ -187,6 +190,9 @@ El entorno es un truco de dos jugadores, sin flor, a 15 o a 30, escrito desde ce
 | `rivales.py` | Políticas fijas: aleatoria (π(a\|s) uniforme) y heurística (reglas a mano, determinista) |
 | `montecarlo.py` | Juega N manos y estima V(s) promediando el retorno G = puntos míos − del rival |
 | `agente.py` | La tabla Q: resumen del estado, acciones relativas ("alta", "media", "baja"), y las actualizaciones de Monte Carlo, SARSA y Q-Learning |
+| `politicas.py` | Toda política como distribución π(a\|s): greedy, softmax de temperatura `~t<τ>` y mezcla con el azar `~e<ε>` |
+| `faroles.py` | Con qué probabilidad canta y quiere una política según sus tantos o su mejor carta, y sus faroles |
+| `offpolicy.py` | V de π con manos jugadas por b: importance sampling ordinario y ponderado |
 
 Reglas que se eligieron: el envido se canta en la primera baza antes de tirar y "va primero" si
 te cantan truco; envido, envido-envido, real envido y falta envido; subir el truco solo puede el
@@ -212,6 +218,19 @@ políticas fijas, siempre en las mismas manos. Se guardan fotos de la tabla a la
 100.000 manos y al final (`truco_entrenamientos`, `truco_agentes`); cada foto es un rival para la
 mesa y una política para Monte Carlo (`agente:<id>`). Si una foto nunca vio una situación, juega
 como el heurístico.
+
+### Mentir y evaluar off-policy
+
+Una política se nombra `heuristico`, `aleatorio` o `agente:<id>`, con un modificador opcional:
+`agente:7~t0.5` elige con softmax sobre Q a temperatura 0,5 y `heuristico~e0.2` elige al azar el
+20 % de las veces. Sirve en la mesa, en Monte Carlo, como rival de entrenamiento y en:
+
+- **Faroles:** el mapa de cantos (P de cantar o querer según tantos o mejor carta, mano y pie) y
+  cuántos cantos son faroles (envido con 23 o menos, truco en la primera con una figura o menos).
+- **Explotabilidad:** un Q-Learning nuevo aprende contra la política congelada; lo que le saca
+  por mano es una cota de cuánto se la puede explotar.
+- **Off-policy:** b juega las manos y se estima V(π) pesando cada una con ρ = Π π/b; se compara
+  el estimador ordinario con el ponderado y con V(π) jugando π.
 
 ## Desarrollo (en el servidor, con VS Code Remote)
 
