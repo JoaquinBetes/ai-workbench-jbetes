@@ -2,13 +2,16 @@ import { num } from "../../lib/formato";
 import {
   NOMBRE_ALGORITMO,
   NOMBRE_RIVAL_ENTRENAMIENTO,
+  armarLLM,
   armarPolitica,
+  esLLM,
+  partirLLM,
   nombrePolitica,
   partirPolitica,
   type Agente,
   type Rival,
 } from "../../lib/truco";
-import { Deslizador } from "../ui/Controles";
+import { Deslizador, Interruptor } from "../ui/Controles";
 import Segmentado from "../ui/Segmentado";
 
 const signo = (v: number) => `${v >= 0 ? "+" : "−"}${num(Math.abs(v), 2)}`;
@@ -64,9 +67,47 @@ export function ControlModificador({ spec, onCambio, id }: { spec: string; onCam
   );
 }
 
+/** Un LLM de Ollama como jugador: el modelo y si razona antes de contestar. */
+export function ControlLLM({ spec, modelos, onCambio, id }: { spec: string; modelos: string[]; onCambio: (spec: string) => void; id: string }) {
+  const { modelo, pensar } = partirLLM(spec);
+  return (
+    <div className="space-y-2.5">
+      <label htmlFor={id} className="label block">
+        Modelo
+      </label>
+      <select id={id} className="field field--mono w-full" value={modelo} onChange={(e) => onCambio(armarLLM(e.target.value, pensar))}>
+        {modelos.length === 0 && <option value={modelo}>{modelo}</option>}
+        {modelos.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+      </select>
+      <Interruptor valor={pensar} onChange={(v) => onCambio(armarLLM(modelo, v))}>
+        Que razone (thinking)
+      </Interruptor>
+      <p className="hint">
+        {pensar ? "Piensa antes de cada jugada: mucho más lento. " : ""}En cada decisión recibe la mesa en palabras y elige con salida estructurada: el esquema solo le deja nombrar acciones permitidas, y antes escribe por
+        qué. No aprende entre manos.
+      </p>
+    </div>
+  );
+}
+
 /** Lista para elegir rival: las políticas fijas como opciones y los agentes en un desplegable. */
-export function SelectorRival({ rivales, valor, onCambio }: { rivales: Rival[]; valor: string; onCambio: (id: string) => void }) {
-  const { base } = partirPolitica(valor);
+export function SelectorRival({
+  rivales,
+  valor,
+  onCambio,
+  modelos = [],
+}: {
+  rivales: Rival[];
+  valor: string;
+  onCambio: (id: string) => void;
+  modelos?: string[];
+}) {
+  const llm = esLLM(valor);
+  const { base } = llm ? { base: valor } : partirPolitica(valor);
   const fijas = rivales.filter((r) => !r.agente);
   const agentes = rivales.filter((r) => r.agente);
   const agenteElegido = agentes.find((r) => r.id === base)?.agente ?? null;
@@ -120,7 +161,26 @@ export function SelectorRival({ rivales, valor, onCambio }: { rivales: Rival[]; 
           )}
         </div>
       )}
-      {base !== "aleatorio" && <ControlModificador id="rival-modo" spec={valor} onCambio={onCambio} />}
+      {modelos.length > 0 && (
+        <div className="space-y-2">
+          <button
+            type="button"
+            aria-pressed={llm}
+            onClick={() => !llm && onCambio(armarLLM(modelos.includes("qwen3:8b") ? "qwen3:8b" : modelos[0], false))}
+            className={`flex w-full items-start gap-2.5 border px-2.5 py-2 text-left transition-colors ${
+              llm ? "border-line-2 bg-raised" : "border-transparent hover:bg-raised"
+            }`}
+          >
+            <span className={`mt-1 h-2.5 w-2.5 flex-none border ${llm ? "border-transparent bg-accent" : "border-line-2"}`} aria-hidden />
+            <span className="min-w-0">
+              <span className="block text-label text-ink">Un LLM de Ollama</span>
+              <span className="hint block">Lee la mesa en palabras y elige; cada jugada es una consulta al modelo.</span>
+            </span>
+          </button>
+          {llm && <ControlLLM id="rival-llm" spec={valor} modelos={modelos} onCambio={onCambio} />}
+        </div>
+      )}
+      {!llm && base !== "aleatorio" && <ControlModificador id="rival-modo" spec={valor} onCambio={onCambio} />}
     </div>
   );
 }
@@ -154,16 +214,19 @@ export function SelectPolitica({
   rivales,
   valor,
   onCambio,
+  conLLM = false,
 }: {
   id: string;
   rivales: Rival[];
   valor: string;
   onCambio: (id: string) => void;
+  /** Suma la opción "llm" (el que llama arma el nombre con el modelo). */
+  conLLM?: boolean;
 }) {
   const fijas = rivales.filter((r) => !r.agente);
   const agentes = rivales.filter((r) => r.agente);
   return (
-    <select id={id} className="field field--mono w-full" value={partirPolitica(valor).base} onChange={(e) => onCambio(e.target.value)}>
+    <select id={id} className="field field--mono w-full" value={valor === "llm" ? "llm" : partirPolitica(valor).base} onChange={(e) => onCambio(e.target.value)}>
       <optgroup label="Políticas fijas">
         {fijas.map((r) => (
           <option key={r.id} value={r.id}>
@@ -178,6 +241,11 @@ export function SelectPolitica({
               {r.nombre}
             </option>
           ))}
+        </optgroup>
+      )}
+      {conLLM && (
+        <optgroup label="Modelos de lenguaje">
+          <option value="llm">Un LLM de Ollama</option>
         </optgroup>
       )}
     </select>

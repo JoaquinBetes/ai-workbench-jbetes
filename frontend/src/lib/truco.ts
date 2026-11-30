@@ -60,7 +60,29 @@ export type EstadoPartido = {
   ganador: Quien | null;
   mano: Observacion | null;
   aviso: string | null;
+  /** Lo que dijo el LLM en esta mano, si el rival es un LLM. */
+  razones_rival: RazonLLM[];
+  llm: EstadisticasLLM | null;
 };
+
+export type RazonLLM = { accion: string; texto: string; razon: string };
+export type EstadisticasLLM = {
+  modelo: string;
+  pensar: boolean;
+  decisiones: number;
+  segundos_por_decision: number | null;
+  tokens: number;
+  respaldos: number;
+  razones: RazonLLM[];
+};
+
+/** "llm:qwen3:8b" o "llm:qwen3:8b~p" (que razone antes de contestar). */
+export const esLLM = (spec: string) => spec.startsWith("llm:");
+export const armarLLM = (modelo: string, pensar: boolean) => `llm:${modelo}${pensar ? "~p" : ""}`;
+export function partirLLM(spec: string): { modelo: string; pensar: boolean } {
+  const resto = spec.slice(4);
+  return resto.endsWith("~p") ? { modelo: resto.slice(0, -2), pensar: true } : { modelo: resto, pensar: false };
+}
 
 export type Evaluacion = { media: number; margen: number; ganadas: number; n: number };
 
@@ -101,6 +123,10 @@ const decimal = (v: number) => String(Number(v.toFixed(2))).replace(".", ",");
 
 /** Nombre de una política aunque todavía no se haya cargado la lista. */
 export function nombrePolitica(spec: string, rivales: Rival[] = []) {
+  if (esLLM(spec)) {
+    const { modelo, pensar } = partirLLM(spec);
+    return `LLM ${modelo}${pensar ? " · razonando" : ""}`;
+  }
   const { base, mod } = partirPolitica(spec);
   const nombre =
     rivales.find((r) => r.id === base)?.nombre ?? NOMBRE_POLITICA[base] ?? (base.startsWith("agente:") ? `Agente ${base.slice(7)}` : base);
@@ -353,3 +379,37 @@ export type PedidoOff = { objetivo: string; comportamiento: string; rival: strin
 export async function* offpolicy(pedido: PedidoOff, signal?: AbortSignal): AsyncGenerator<EventoOff> {
   yield* leerSSE<EventoOff>(await post("/api/truco/offpolicy", pedido), signal);
 }
+
+// --- Torneo -------------------------------------------------------------------------
+
+export type CeldaTorneo = { media: number; margen: number; manos: number; ganadas: number } | null;
+export type FilaRanking = { nombre: string; elo: number; bt: number; manos: number; puntos_por_mano: number | null; ganadas: number | null };
+export type ResumenTorneo = {
+  participantes: string[];
+  ranking: FilaRanking[];
+  puntos: CeldaTorneo[][];
+  historia: { mano: number; elo: number[] }[];
+  manos: number;
+};
+export type EventoTorneo =
+  | { type: "inicio"; torneo_id: number | null; cruces: [number, number][]; manos: number }
+  | { type: "progreso"; cruce: [number, number]; manos: number; total: number; resumen: ResumenTorneo; llm: EstadisticasLLM | null; segundos: number }
+  | { type: "fin"; resumen: ResumenTorneo; llm: EstadisticasLLM | null; segundos: number }
+  | { type: "error"; message: string };
+
+export async function* torneo(participantes: string[], repartos: number, signal?: AbortSignal): AsyncGenerator<EventoTorneo> {
+  yield* leerSSE<EventoTorneo>(await post("/api/truco/torneo", { participantes, repartos }), signal);
+}
+
+export type TorneoGuardado = {
+  id: number;
+  participantes: string[];
+  repartos: number;
+  semilla: number | null;
+  resultado: ResumenTorneo | null;
+  llm: EstadisticasLLM | null;
+  estado: string;
+  segundos: number | null;
+  creado: string | null;
+};
+export const listarTorneos = () => fetch("/api/truco/torneos").then(json<TorneoGuardado[]>);
