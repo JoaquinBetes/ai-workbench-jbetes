@@ -15,7 +15,7 @@ from alembic.config import Config
 from sqlalchemy import select, update
 
 from ..db import Sesion
-from ..truco.modelos import TrucoEntrenamiento, TrucoPartido
+from ..truco.modelos import TrucoEntrenamiento, TrucoPartido, TrucoTorneo
 from .modelos import Caso, Conjunto, Corrida
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,7 @@ async def cerrar_huerfanas() -> None:
         # Los partidos de Truco en juego viven en memoria: si el servidor se reinició, se perdieron.
         await sesion.execute(update(TrucoPartido).where(TrucoPartido.estado == "en_juego").values(estado="abandonado"))
         await sesion.execute(update(TrucoEntrenamiento).where(TrucoEntrenamiento.estado == "corriendo").values(estado="cancelado"))
+        await sesion.execute(update(TrucoTorneo).where(TrucoTorneo.estado == "corriendo").values(estado="cancelado"))
         await sesion.commit()
 
 
