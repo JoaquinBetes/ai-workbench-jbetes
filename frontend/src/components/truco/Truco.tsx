@@ -1,4 +1,4 @@
-import { Brain, History, Sigma, Spade } from "lucide-react";
+import { Brain, Drama, History, Sigma, Spade } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { listarRivales, type Rival } from "../../lib/truco";
 import Segmentado from "../ui/Segmentado";
@@ -6,9 +6,11 @@ import { EncabezadoVista } from "../ui/Vista";
 import Entrenar from "./Entrenar";
 import Historial from "./Historial";
 import Mesa from "./Mesa";
+import Faroles from "./Faroles";
 import MonteCarlo from "./MonteCarlo";
+import OffPolicy from "./OffPolicy";
 
-type Pestana = "mesa" | "entrenar" | "montecarlo" | "historial";
+type Pestana = "mesa" | "entrenar" | "faroles" | "evaluar" | "historial";
 
 const RESERVA: Rival[] = [
   { id: "heuristico", nombre: "Heurístico", descripcion: "", agente: null },
@@ -25,6 +27,7 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
   const [visitadas, setVisitadas] = useState<Set<Pestana>>(() => new Set(["mesa"]));
   const [rivales, setRivales] = useState<Rival[]>(RESERVA);
   const [rival, setRival] = useState("heuristico");
+  const [evaluar, setEvaluar] = useState<"on" | "off">("on");
 
   const ir = (p: Pestana) => {
     setPestana(p);
@@ -42,7 +45,7 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
       <EncabezadoVista
         capitulo="RL"
         titulo="Truco"
-        descripcion="Un truco escrito desde cero como entorno: jugá, entrená agentes que aprenden con tablas Q y estimá cuánto vale cada mano."
+        descripcion="Un truco escrito desde cero como entorno: jugá, entrená agentes con tablas Q, mirá cómo mienten y estimá cuánto vale cada política."
         acciones={
           <Segmentado
             etiqueta="Sección del truco"
@@ -51,7 +54,8 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
             opciones={[
               { valor: "mesa", etiqueta: "Mesa", icono: <Spade aria-hidden /> },
               { valor: "entrenar", etiqueta: "Entrenar", icono: <Brain aria-hidden /> },
-              { valor: "montecarlo", etiqueta: "Monte Carlo", icono: <Sigma aria-hidden /> },
+              { valor: "faroles", etiqueta: "Faroles", icono: <Drama aria-hidden /> },
+              { valor: "evaluar", etiqueta: "Evaluar", icono: <Sigma aria-hidden /> },
               { valor: "historial", etiqueta: "Historial", icono: <History aria-hidden /> },
             ]}
           />
@@ -64,6 +68,7 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
         <div hidden={pestana !== "entrenar"} className="flex min-h-0 flex-1 flex-col">
           <Entrenar
             activa={activa && pestana === "entrenar"}
+            rivales={rivales}
             onAgentes={recargarRivales}
             onJugarContra={(p) => {
               setRival(p);
@@ -72,9 +77,31 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
           />
         </div>
       )}
-      {visitadas.has("montecarlo") && (
-        <div hidden={pestana !== "montecarlo"} className="flex min-h-0 flex-1 flex-col">
-          <MonteCarlo rivales={rivales} />
+      {visitadas.has("faroles") && (
+        <div hidden={pestana !== "faroles"} className="flex min-h-0 flex-1 flex-col">
+          <Faroles rivales={rivales} />
+        </div>
+      )}
+      {visitadas.has("evaluar") && (
+        <div hidden={pestana !== "evaluar"} className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="self-start">
+            <Segmentado
+              etiqueta="Cómo se evalúa"
+              valor={evaluar}
+              onChange={setEvaluar}
+              sm
+              opciones={[
+                { valor: "on", etiqueta: "On-policy · Monte Carlo" },
+                { valor: "off", etiqueta: "Off-policy · importance sampling" },
+              ]}
+            />
+          </div>
+          <div hidden={evaluar !== "on"} className="flex min-h-0 flex-1 flex-col">
+            <MonteCarlo rivales={rivales} />
+          </div>
+          <div hidden={evaluar !== "off"} className="flex min-h-0 flex-1 flex-col">
+            <OffPolicy rivales={rivales} />
+          </div>
         </div>
       )}
       {visitadas.has("historial") && (

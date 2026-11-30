@@ -18,12 +18,14 @@ import {
   type Entrenamiento,
   type FilaDecision,
   type PuntoCurva,
+  type Rival,
+  nombrePolitica,
 } from "../../lib/truco";
 import { BotonCorrer, PanelConfig } from "../comparador/comun";
 import { Deslizador, Lectura, Seccion } from "../ui/Controles";
 import Segmentado from "../ui/Segmentado";
 import { TipGrafico, Vacio } from "../ui/Vista";
-import { RindeAgente } from "./Politicas";
+import { ControlPolitica, RindeAgente } from "./Politicas";
 
 const signo = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? "—" : `${v >= 0 ? "+" : "−"}${num(Math.abs(v), d)}`);
 
@@ -48,10 +50,12 @@ const REGLAS: Record<Algoritmo, { formula: string; texto: string }> = {
 
 export default function Entrenar({
   activa,
+  rivales,
   onAgentes,
   onJugarContra,
 }: {
   activa: boolean;
+  rivales: Rival[];
   onAgentes: () => void;
   onJugarContra: (politica: string) => void;
 }) {
@@ -194,16 +198,20 @@ export default function Entrenar({
         <Seccion titulo="Aprende contra">
           <Segmentado
             etiqueta="Contra quién aprende"
-            valor={rival}
-            onChange={setRival}
+            valor={rival === "propio" ? "propio" : "otra"}
+            onChange={(v) => setRival(v === "propio" ? "propio" : "heuristico")}
             sm
             block
-            opciones={["propio", "heuristico", "aleatorio"].map((r) => ({ valor: r, etiqueta: NOMBRE_RIVAL_ENTRENAMIENTO[r] }))}
+            opciones={[
+              { valor: "propio", etiqueta: "Sí mismo" },
+              { valor: "otra", etiqueta: "Una política fija" },
+            ]}
           />
+          {rival !== "propio" && <ControlPolitica id="ent-rival" rivales={rivales} valor={rival} onCambio={setRival} />}
           <p className="hint">
             {rival === "propio"
               ? "Los dos jugadores usan y actualizan la misma tabla: el rival mejora a la par."
-              : "El rival no aprende: el agente puede descubrir sus puntos flojos y explotarlos."}
+              : "El rival no aprende (si es un agente, queda congelado): el que entrena puede descubrir sus puntos flojos y explotarlos."}
           </p>
         </Seccion>
         <Seccion titulo="Manos">
@@ -237,7 +245,7 @@ export default function Entrenar({
           <h2 className="panel-title">Curva de aprendizaje</h2>
           {mostrado?.config && (
             <span className="panel-meta ml-auto">
-              #{mostrado.config.id} · {NOMBRE_ALGORITMO[mostrado.config.algoritmo]} contra {NOMBRE_RIVAL_ENTRENAMIENTO[mostrado.config.rival]?.toLowerCase()} · α {num(mostrado.config.alfa, 2)} · γ{" "}
+              #{mostrado.config.id} · {NOMBRE_ALGORITMO[mostrado.config.algoritmo]} contra {NOMBRE_RIVAL_ENTRENAMIENTO[mostrado.config.rival]?.toLowerCase() ?? nombrePolitica(mostrado.config.rival, rivales)} · α {num(mostrado.config.alfa, 2)} · γ{" "}
               {num(mostrado.config.gamma, 2)} · ε {num(mostrado.config.epsilon, 2)}
             </span>
           )}
@@ -358,7 +366,7 @@ export default function Entrenar({
                   }}
                 >
                   <span className="block text-label text-ink">
-                    #{e.id} · {NOMBRE_ALGORITMO[e.algoritmo]} contra {NOMBRE_RIVAL_ENTRENAMIENTO[e.rival]?.toLowerCase()}
+                    #{e.id} · {NOMBRE_ALGORITMO[e.algoritmo]} contra {NOMBRE_RIVAL_ENTRENAMIENTO[e.rival]?.toLowerCase() ?? nombrePolitica(e.rival, rivales)}
                   </span>
                   <span className="block text-[12px] text-muted">
                     α {num(e.alfa, 2)} · γ {num(e.gamma, 2)} · ε {num(e.epsilon, 2)} · {entero(e.episodios)} manos

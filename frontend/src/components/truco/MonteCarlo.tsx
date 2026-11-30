@@ -10,7 +10,7 @@ import { BotonCorrer, PanelConfig } from "../comparador/comun";
 import { Barras } from "../graficos3d";
 import { Lectura, Seccion } from "../ui/Controles";
 import Segmentado from "../ui/Segmentado";
-import { SelectPolitica } from "./Politicas";
+import { ControlPolitica } from "./Politicas";
 import { TipGrafico, Vacio } from "../ui/Vista";
 
 const MINIMO = 30; // menos manos que esto en una columna: no se dibuja (la media sería puro ruido)
@@ -110,10 +110,10 @@ export default function MonteCarlo({ rivales }: { rivales: Rival[] }) {
         }
       >
         <Seccion titulo="Tu política (π)" para="mc-yo">
-          <SelectPolitica id="mc-yo" rivales={rivales} valor={yo} onCambio={setYo} />
+          <ControlPolitica id="mc-yo" rivales={rivales} valor={yo} onCambio={setYo} />
         </Seccion>
         <Seccion titulo="Rival" para="mc-rival">
-          <SelectPolitica id="mc-rival" rivales={rivales} valor={rival} onCambio={setRival} />
+          <ControlPolitica id="mc-rival" rivales={rivales} valor={rival} onCambio={setRival} />
           <p className="hint">El rival es parte del entorno: V cambia si cambia él.</p>
         </Seccion>
         <Seccion titulo="Episodios">

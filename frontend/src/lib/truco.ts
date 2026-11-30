@@ -83,9 +83,30 @@ export type Rival = { id: string; nombre: string; descripcion: string; agente: A
 
 export const NOMBRE_POLITICA: Record<string, string> = { heuristico: "Heurístico", aleatorio: "Aleatorio" };
 
+/**
+ * Una política con su modificador: "agente:7~t0.5" (softmax de temperatura τ sobre Q)
+ * o "heuristico~e0.2" (con probabilidad ε elige al azar). Sin modificador, tal cual.
+ */
+export type Modificador = { modo: "t" | "e"; valor: number } | null;
+
+export function partirPolitica(spec: string): { base: string; mod: Modificador } {
+  const [base, resto] = spec.split("~");
+  if (!resto) return { base, mod: null };
+  return { base, mod: { modo: resto[0] as "t" | "e", valor: Number(resto.slice(1)) } };
+}
+
+export const armarPolitica = (base: string, mod: Modificador) => (mod ? `${base}~${mod.modo}${Number(mod.valor.toFixed(2))}` : base);
+
+const decimal = (v: number) => String(Number(v.toFixed(2))).replace(".", ",");
+
 /** Nombre de una política aunque todavía no se haya cargado la lista. */
-export const nombrePolitica = (id: string, rivales: Rival[] = []) =>
-  rivales.find((r) => r.id === id)?.nombre ?? NOMBRE_POLITICA[id] ?? (id.startsWith("agente:") ? `Agente ${id.slice(7)}` : id);
+export function nombrePolitica(spec: string, rivales: Rival[] = []) {
+  const { base, mod } = partirPolitica(spec);
+  const nombre =
+    rivales.find((r) => r.id === base)?.nombre ?? NOMBRE_POLITICA[base] ?? (base.startsWith("agente:") ? `Agente ${base.slice(7)}` : base);
+  if (!mod) return nombre;
+  return `${nombre} · ${mod.modo === "t" ? "τ" : "ε"} ${decimal(mod.valor)}`;
+}
 
 /** Cómo se dice cada acción en la mesa (los botones y la historia). */
 export const TEXTO_ACCION: Record<string, string> = {
@@ -278,3 +299,57 @@ export type Aprendido = {
   truco: FilaDecision[];
 };
 export const verAprendido = (agente: number) => fetch(`/api/truco/agentes/${agente}/aprendido`).then(json<Aprendido>);
+
+// --- Faroles, explotabilidad y off-policy -------------------------------------------
+
+export type CeldaPerfil = { p: number | null; n: number };
+export type MapaPerfil = { filas: string[]; mano: CeldaPerfil[]; pie: CeldaPerfil[] };
+export type EstadisticaFaroles = {
+  cantos: number;
+  faroles: number;
+  no_quiso: number;
+  puntos: number;
+  frecuencia: number;
+  de_los_cantos: number | null;
+  exito: number | null;
+  puntos_por_farol: number | null;
+};
+export type Perfil = {
+  manos: number;
+  mapas: Record<"abrir_envido" | "responder_envido" | "cantar_truco" | "responder_truco", MapaPerfil>;
+  faroles: Record<"envido" | "truco", EstadisticaFaroles>;
+};
+export const verPerfil = (politica: string, rival: string, manos: number) =>
+  post("/api/truco/faroles", { politica, rival, manos }).then(json<Perfil>);
+
+export type PuntoExplotar = Evaluacion & { n: number; manos_eval: number; segundos: number };
+export type EventoExplotar =
+  | { type: "inicio"; episodios: number }
+  | { type: "progreso"; punto: PuntoExplotar }
+  | { type: "fin"; segundos: number }
+  | { type: "error"; message: string };
+export async function* explotar(objetivo: string, episodios: number, signal?: AbortSignal): AsyncGenerator<EventoExplotar> {
+  yield* leerSSE<EventoExplotar>(await post("/api/truco/explotar", { objetivo, episodios }), signal);
+}
+
+export type PuntoOff = {
+  n: number;
+  ordinario: number;
+  margen_ordinario: number;
+  ponderado: number | null;
+  comportamiento: number;
+  con_peso: number;
+  rho_max: number;
+  rho_medio: number;
+  muestra_efectiva: number;
+};
+export type EventoOff =
+  | { type: "inicio"; episodios: number }
+  | { type: "referencia"; referencia: { media: number; margen: number; n: number } }
+  | { type: "progreso"; punto: PuntoOff }
+  | { type: "fin"; segundos: number }
+  | { type: "error"; message: string };
+export type PedidoOff = { objetivo: string; comportamiento: string; rival: string; episodios: number; referencia: number; semilla: number | null };
+export async function* offpolicy(pedido: PedidoOff, signal?: AbortSignal): AsyncGenerator<EventoOff> {
+  yield* leerSSE<EventoOff>(await post("/api/truco/offpolicy", pedido), signal);
+}
