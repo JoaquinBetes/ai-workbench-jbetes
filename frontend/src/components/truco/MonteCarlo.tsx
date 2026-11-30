@@ -4,12 +4,13 @@ import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveCont
 import { emitirPulso, escenaMuestras } from "../../lib/ascii";
 import { entero, num, porcentaje, segundos } from "../../lib/formato";
 import { useTintas } from "../../lib/tintas";
-import { NOMBRE_POLITICA, montecarlo, type Media, type ResumenMC } from "../../lib/truco";
+import { montecarlo, nombrePolitica, type Media, type ResumenMC, type Rival } from "../../lib/truco";
 import { BarraTexto } from "../ascii/Texto";
 import { BotonCorrer, PanelConfig } from "../comparador/comun";
 import { Barras } from "../graficos3d";
 import { Lectura, Seccion } from "../ui/Controles";
 import Segmentado from "../ui/Segmentado";
+import { SelectPolitica } from "./Politicas";
 import { TipGrafico, Vacio } from "../ui/Vista";
 
 const MINIMO = 30; // menos manos que esto en una columna: no se dibuja (la media sería puro ruido)
@@ -45,7 +46,7 @@ function BarrasValor({ titulo, grupo, series }: { titulo: string; grupo: Resumen
   );
 }
 
-export default function MonteCarlo() {
+export default function MonteCarlo({ rivales }: { rivales: Rival[] }) {
   const { tinta: T, series } = useTintas();
   const [yo, setYo] = useState("heuristico");
   const [rival, setRival] = useState("heuristico");
@@ -108,11 +109,11 @@ export default function MonteCarlo() {
           />
         }
       >
-        <Seccion titulo="Tu política (π)">
-          <Segmentado etiqueta="Tu política" valor={yo} onChange={setYo} sm block opciones={["heuristico", "aleatorio"].map((p) => ({ valor: p, etiqueta: NOMBRE_POLITICA[p] }))} />
+        <Seccion titulo="Tu política (π)" para="mc-yo">
+          <SelectPolitica id="mc-yo" rivales={rivales} valor={yo} onCambio={setYo} />
         </Seccion>
-        <Seccion titulo="Rival">
-          <Segmentado etiqueta="Política del rival" valor={rival} onChange={setRival} sm block opciones={["heuristico", "aleatorio"].map((p) => ({ valor: p, etiqueta: NOMBRE_POLITICA[p] }))} />
+        <Seccion titulo="Rival" para="mc-rival">
+          <SelectPolitica id="mc-rival" rivales={rivales} valor={rival} onCambio={setRival} />
           <p className="hint">El rival es parte del entorno: V cambia si cambia él.</p>
         </Seccion>
         <Seccion titulo="Episodios">
@@ -141,7 +142,7 @@ export default function MonteCarlo() {
           <h2 className="panel-title">V(s) por Monte Carlo</h2>
           {resumen && (
             <span className="panel-meta ml-auto">
-              {NOMBRE_POLITICA[yo]} contra {NOMBRE_POLITICA[rival].toLowerCase()}
+              {nombrePolitica(yo, rivales)} contra {nombrePolitica(rival, rivales)}
               {duracion !== null && ` · ${segundos(duracion)}`}
             </span>
           )}

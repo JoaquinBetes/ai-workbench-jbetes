@@ -62,9 +62,30 @@ export type EstadoPartido = {
   aviso: string | null;
 };
 
-export type Rival = { id: string; descripcion: string };
+export type Evaluacion = { media: number; margen: number; ganadas: number; n: number };
+
+/** Un agente guardado: una foto de la tabla Q en un momento del entrenamiento. */
+export type Agente = {
+  id: number;
+  politica: string;
+  nombre: string;
+  entrenamiento_id: number;
+  algoritmo: Algoritmo;
+  rival: string;
+  episodios: number;
+  estados: number;
+  pares: number;
+  evaluacion: { heuristico: Evaluacion; aleatorio: Evaluacion };
+};
+
+/** Una política para la mesa o para Monte Carlo: fija ("heuristico") o un agente ("agente:7"). */
+export type Rival = { id: string; nombre: string; descripcion: string; agente: Agente | null };
 
 export const NOMBRE_POLITICA: Record<string, string> = { heuristico: "Heurístico", aleatorio: "Aleatorio" };
+
+/** Nombre de una política aunque todavía no se haya cargado la lista. */
+export const nombrePolitica = (id: string, rivales: Rival[] = []) =>
+  rivales.find((r) => r.id === id)?.nombre ?? NOMBRE_POLITICA[id] ?? (id.startsWith("agente:") ? `Agente ${id.slice(7)}` : id);
 
 /** Cómo se dice cada acción en la mesa (los botones y la historia). */
 export const TEXTO_ACCION: Record<string, string> = {
@@ -118,6 +139,17 @@ export type PartidoGuardado = {
   estado: "en_juego" | "ganado" | "perdido" | "abandonado";
   creado: string | null;
 };
+export type OpcionConsejo = { accion: string; abstracta: string; q: number | null; n: number };
+export type Consejo = {
+  estado: string | null;
+  descripcion: [string, string][];
+  opciones: OpcionConsejo[];
+  elige: string | null;
+  conocido: boolean;
+};
+export const verConsejo = (partido: number, agente: number) =>
+  fetch(`/api/truco/partidos/${partido}/consejo?agente=${agente}`).then(json<Consejo>);
+
 export type Historial = {
   partidos: PartidoGuardado[];
   por_rival: Record<string, { manos: number; puntos_yo: number; puntos_rival: number; ganados: number; perdidos: number }>;
@@ -148,7 +180,60 @@ export type PedidoMC = { yo: string; rival: string; episodios: number; semilla: 
 
 /** Juega N manos entre dos políticas y va devolviendo la estimación (SSE). */
 export async function* montecarlo(pedido: PedidoMC, signal?: AbortSignal): AsyncGenerator<EventoMC> {
-  const res = await post("/api/truco/montecarlo", pedido);
+  yield* leerSSE<EventoMC>(await post("/api/truco/montecarlo", pedido), signal);
+}
+
+// --- Agentes que aprenden ----------------------------------------------------------
+
+export type Algoritmo = "monte_carlo" | "sarsa" | "q_learning";
+export const NOMBRE_ALGORITMO: Record<Algoritmo, string> = { monte_carlo: "Monte Carlo", sarsa: "SARSA", q_learning: "Q-Learning" };
+export const NOMBRE_RIVAL_ENTRENAMIENTO: Record<string, string> = { propio: "Sí mismo", heuristico: "Heurístico", aleatorio: "Aleatorio" };
+
+export type PuntoCurva = {
+  n: number;
+  entrenamiento: number;
+  heuristico: Evaluacion;
+  aleatorio: Evaluacion;
+  estados: number;
+  pares: number;
+  segundos: number;
+};
+
+export type Entrenamiento = {
+  id: number;
+  algoritmo: Algoritmo;
+  rival: string;
+  episodios: number;
+  alfa: number;
+  gamma: number;
+  epsilon: number;
+  semilla: number | null;
+  curva: PuntoCurva[];
+  estado: "corriendo" | "listo" | "cancelado" | "error";
+  segundos: number | null;
+  creado: string | null;
+  agentes: Agente[];
+};
+
+export type PedidoEntrenamiento = {
+  algoritmo: Algoritmo;
+  rival: string;
+  episodios: number;
+  alfa: number;
+  gamma: number;
+  epsilon: number;
+  semilla: number | null;
+};
+
+export type EventoEntrenamiento =
+  | { type: "inicio"; entrenamiento_id: number | null; episodios: number }
+  | { type: "progreso"; punto: PuntoCurva }
+  | { type: "agente"; agente: Agente }
+  | { type: "aviso"; message: string }
+  | { type: "fin"; entrenamiento: Entrenamiento | null; estados: number; pares: number }
+  | { type: "error"; message: string };
+
+async function* leerSSE<T>(res: Response, signal?: AbortSignal): AsyncGenerator<T> {
   if (!res.ok || !res.body) {
     await json(res);
     return;
@@ -168,10 +253,28 @@ export async function* montecarlo(pedido: PedidoMC, signal?: AbortSignal): Async
         const bloque = buffer.slice(0, corte);
         buffer = buffer.slice(corte + 2);
         const linea = bloque.split("\n").find((l) => l.startsWith("data: "));
-        if (linea) yield JSON.parse(linea.slice(6)) as EventoMC;
+        if (linea) yield JSON.parse(linea.slice(6)) as T;
       }
     }
   } finally {
     signal?.removeEventListener("abort", cancelar);
   }
 }
+
+export async function* entrenar(pedido: PedidoEntrenamiento, signal?: AbortSignal): AsyncGenerator<EventoEntrenamiento> {
+  yield* leerSSE<EventoEntrenamiento>(await post("/api/truco/entrenar", pedido), signal);
+}
+
+export const listarEntrenamientos = () => fetch("/api/truco/entrenamientos").then(json<Entrenamiento[]>);
+export const borrarEntrenamiento = async (id: number) => {
+  const res = await fetch(`/api/truco/entrenamientos/${id}`, { method: "DELETE" });
+  if (!res.ok) await json(res);
+};
+
+export type FilaDecision = { grupo: string; valores: Record<string, { q: number | null; n: number }>; elige: string | null };
+export type Aprendido = {
+  inicio: { filas: string[]; columnas: string[]; valores: (number | null)[][]; visitas: number[][] };
+  envido: FilaDecision[];
+  truco: FilaDecision[];
+};
+export const verAprendido = (agente: number) => fetch(`/api/truco/agentes/${agente}/aprendido`).then(json<Aprendido>);

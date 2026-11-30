@@ -3,15 +3,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { emitirPulso, escenaReparto } from "../../lib/ascii";
 import { escribiendo } from "../../lib/comandos";
 import {
-  NOMBRE_POLITICA,
   TEXTO_ACCION,
   accionJugar,
   accionar,
   empezarPartido,
   iguales,
-  listarRivales,
   nombreCarta,
+  nombrePolitica,
   repartir,
+  verConsejo,
+  type Consejo,
   type Carta as TCarta,
   type EstadoPartido,
   type EventoMano,
@@ -24,6 +25,7 @@ import { Seccion, Teclas } from "../ui/Controles";
 import Segmentado from "../ui/Segmentado";
 import { Vacio } from "../ui/Vista";
 import { Carta, Dorso, Fosforos, Hueco } from "./Carta";
+import { SelectorRival } from "./Politicas";
 
 const NIVEL_TRUCO: Record<number, string> = { 1: "sin truco", 2: "truco", 3: "retruco", 4: "vale cuatro" };
 const ORDINAL = ["1ª", "2ª", "3ª"];
@@ -74,22 +76,43 @@ function restoDelRival(mano: Observacion): TCarta[] {
   return mano.cartas_rival.filter((c) => !tiradas.some((t) => iguales(t, c)));
 }
 
-export default function Mesa({ activa }: { activa: boolean }) {
-  const [rivales, setRivales] = useState<Rival[]>([]);
-  const [rival, setRival] = useState("heuristico");
+export default function Mesa({
+  activa,
+  rivales,
+  rival,
+  onRival,
+}: {
+  activa: boolean;
+  rivales: Rival[];
+  rival: string;
+  onRival: (id: string) => void;
+}) {
   const [aPuntos, setAPuntos] = useState<"15" | "30">("15");
   const [estado, setEstado] = useState<EstadoPartido | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const eventosVistos = useRef(0);
 
-  useEffect(() => {
-    listarRivales()
-      .then(setRivales)
-      .catch(() => setRivales([{ id: "heuristico", descripcion: "" }, { id: "aleatorio", descripcion: "" }]));
-  }, []);
+  // Con los ojos de un agente: su Q(s,a) para tu decisión de ahora.
+  const [asesor, setAsesor] = useState("");
+  const [consejo, setConsejo] = useState<Consejo | null>(null);
 
   const mano = estado?.mano ?? null;
+  const idAsesor = asesor.startsWith("agente:") ? Number(asesor.slice(7)) : null;
+  const meToca = !!mano && !mano.terminada && mano.turno === "yo";
+  useEffect(() => {
+    if (!estado || idAsesor === null || !meToca) {
+      setConsejo(null);
+      return;
+    }
+    let vivo = true;
+    verConsejo(estado.id, idAsesor)
+      .then((c) => vivo && setConsejo(c))
+      .catch(() => vivo && setConsejo(null));
+    return () => {
+      vivo = false;
+    };
+  }, [estado, idAsesor, meToca]);
   const nuevos = mano ? mano.eventos.length - eventosVistos.current : 0;
 
   // La placa del fondo late con cada cosa que hace el rival.
@@ -166,26 +189,7 @@ export default function Mesa({ activa }: { activa: boolean }) {
         }
       >
         <Seccion titulo="Rival">
-          <ul className="space-y-1" aria-label="Rival">
-            {(rivales.length ? rivales : [{ id: "heuristico", descripcion: "" }]).map((r) => (
-              <li key={r.id}>
-                <button
-                  type="button"
-                  aria-pressed={rival === r.id}
-                  onClick={() => setRival(r.id)}
-                  className={`flex w-full items-start gap-2.5 border px-2.5 py-2 text-left transition-colors ${
-                    rival === r.id ? "border-line-2 bg-raised" : "border-transparent hover:bg-raised"
-                  }`}
-                >
-                  <span className={`mt-1 h-2.5 w-2.5 flex-none border ${rival === r.id ? "border-transparent bg-accent" : "border-line-2"}`} aria-hidden />
-                  <span className="min-w-0">
-                    <span className="block text-label text-ink">{NOMBRE_POLITICA[r.id] ?? r.id}</span>
-                    {r.descripcion && <span className="hint block">{r.descripcion}</span>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <SelectorRival rivales={rivales} valor={rival} onCambio={onRival} />
         </Seccion>
         <Seccion titulo="A cuántos">
           <Segmentado
@@ -206,7 +210,7 @@ export default function Mesa({ activa }: { activa: boolean }) {
               {(["yo", "rival"] as const).map((q) => (
                 <div key={q} className="space-y-1.5">
                   <div className="flex items-baseline justify-between">
-                    <span className="label">{q === "yo" ? "Vos" : `Rival · ${NOMBRE_POLITICA[estado.rival] ?? estado.rival}`}</span>
+                    <span className="label">{q === "yo" ? "Vos" : `Rival · ${nombrePolitica(estado.rival, rivales)}`}</span>
                     <span className="lectura text-[22px] leading-none text-ink">{estado.puntos[q]}</span>
                   </div>
                   <Fosforos puntos={estado.puntos[q]} a_puntos={estado.a_puntos} etiqueta={q === "yo" ? "Vos" : "Rival"} />
@@ -248,11 +252,12 @@ export default function Mesa({ activa }: { activa: boolean }) {
             onJugar={jugar}
             onRepartir={siguiente}
             onRevancha={empezar}
+            rivales={rivales}
           />
         )}
       </section>
 
-      <Inspector mano={mano} />
+      <Inspector mano={mano} rivales={rivales} asesor={asesor} onAsesor={setAsesor} consejo={consejo} />
     </div>
   );
 }
@@ -268,7 +273,9 @@ function Tablero({
   onJugar,
   onRepartir,
   onRevancha,
+  rivales,
 }: {
+  rivales: Rival[];
   mano: Observacion;
   estado: EstadoPartido;
   dichos: string[];
@@ -294,7 +301,7 @@ function Tablero({
         </div>
         <div className="min-w-0">
           <div className="label">
-            Rival · {NOMBRE_POLITICA[estado.rival] ?? estado.rival} · {mano.soy_mano ? "pie" : "mano"}
+            Rival · {nombrePolitica(estado.rival, rivales)} · {mano.soy_mano ? "pie" : "mano"}
           </div>
           {dichos.length > 0 && !mano.terminada ? (
             <p className="display rise-in text-[28px] leading-tight text-accent" key={dichos.join("|") + nuevos} aria-live="polite">
@@ -402,7 +409,20 @@ function Tablero({
 }
 
 /** Columna derecha: la observación del agente y la historia de la mano. */
-function Inspector({ mano }: { mano: Observacion | null }) {
+function Inspector({
+  mano,
+  rivales,
+  asesor,
+  onAsesor,
+  consejo,
+}: {
+  mano: Observacion | null;
+  rivales: Rival[];
+  asesor: string;
+  onAsesor: (id: string) => void;
+  consejo: Consejo | null;
+}) {
+  const agentes = rivales.filter((r) => r.agente);
   const lineas = useMemo(() => {
     if (!mano) return [];
     const l: [string, string][] = [];
@@ -462,6 +482,22 @@ function Inspector({ mano }: { mano: Observacion | null }) {
                 ? "Al terminar se ven las cartas del rival: recién ahí se conoce el estado completo del episodio."
                 : "Esto es una observación, no el estado: el estado completo incluye las tres cartas del rival."}
             </p>
+            {agentes.length > 0 && (
+              <section className="space-y-2 px-4 py-3" aria-label="Con los ojos de un agente">
+                <label htmlFor="asesor" className="label block">
+                  Con los ojos de un agente
+                </label>
+                <select id="asesor" className="field field--mono w-full" value={asesor} onChange={(e) => onAsesor(e.target.value)}>
+                  <option value="">Ninguno</option>
+                  {agentes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.nombre}
+                    </option>
+                  ))}
+                </select>
+                {asesor && <PanelConsejo consejo={consejo} terminada={mano.terminada} />}
+              </section>
+            )}
             <section className="px-4 py-3" aria-label="Historia de la mano">
               <h3 className="label mb-2">Historia de la mano</h3>
               <ol className="space-y-1.5">
@@ -481,5 +517,51 @@ function Inspector({ mano }: { mano: Observacion | null }) {
         )}
       </div>
     </aside>
+  );
+}
+
+/** Q(s,a) de cada acción posible según un agente, y cómo resume él la situación. */
+function PanelConsejo({ consejo, terminada }: { consejo: Consejo | null; terminada: boolean }) {
+  if (terminada) return <p className="hint">La mano terminó: no hay nada que decidir.</p>;
+  if (!consejo || !consejo.estado) return <p className="hint">Cuando te toque decidir, acá aparece lo que haría.</p>;
+  const valores = consejo.opciones.map((o) => o.q).filter((q): q is number => q !== null);
+  const tope = Math.max(0.5, ...valores.map(Math.abs));
+  return (
+    <div className="space-y-2.5">
+      <dl className="space-y-1">
+        {consejo.descripcion.map(([k, v]) => (
+          <div key={k} className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 text-label">
+            <dt className="text-muted">{k}</dt>
+            <dd className="m-0 text-ink-2">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {!consejo.conocido && <p className="hint text-doubt">Nunca vio esta situación: no tiene valores para ninguna acción.</p>}
+      <ul className="space-y-1.5" aria-label="Q(s,a) de cada acción">
+        {consejo.opciones.map((o) => {
+          const elegida = o.accion === consejo.elige;
+          const texto = o.accion.startsWith("jugar:") ? `${o.abstracta}: ${o.accion.split(":").slice(1).join(" de ")}` : (TEXTO_ACCION[o.accion] ?? o.accion);
+          return (
+            <li key={o.accion} className="grid grid-cols-[minmax(0,1fr)_4.5rem] items-center gap-x-2 gap-y-0.5 text-label">
+              <span className={`truncate ${elegida ? "text-accent" : "text-ink"}`}>
+                {texto}
+                {elegida && " ←"}
+              </span>
+              <span className="num text-right text-ink-2">{o.q === null ? "sin ver" : `${o.q >= 0 ? "+" : "−"}${Math.abs(o.q).toFixed(2).replace(".", ",")}`}</span>
+              <span className="col-span-2 flex h-1.5 items-center" aria-hidden>
+                {o.q !== null && (
+                  <span
+                    className={`h-full ${o.q >= 0 ? "bg-accent" : "bg-[var(--danger)]"}`}
+                    style={{ width: `${(Math.abs(o.q) / tope) * 100}%`, opacity: elegida ? 1 : 0.55 }}
+                  />
+                )}
+              </span>
+              <span className="col-span-2 text-[12px] text-muted">visto {o.n} veces</span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="hint">Q(s,a): cuántos puntos espera sacar de acá al final de la mano si elige esa acción y después juega como aprendió.</p>
+    </div>
   );
 }
