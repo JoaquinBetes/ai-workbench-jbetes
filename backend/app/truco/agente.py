@@ -221,11 +221,15 @@ def tanteador_al_azar(rng: random.Random, a_puntos: int = 15) -> list[int]:
     return [rng.randrange(a_puntos), rng.randrange(a_puntos)]
 
 
-def entrenar_mano(tabla: TablaQ, cfg: Config, rng: random.Random) -> int:
-    """Juega una mano de entrenamiento y actualiza la tabla. Devuelve G del jugador 0."""
+def entrenar_mano(tabla: TablaQ, cfg: Config, rng: random.Random, rival_politica=None) -> int:
+    """Juega una mano de entrenamiento y actualiza la tabla. Devuelve G del jugador 0.
+
+    El rival es el propio agente (self-play), una política fija por nombre o
+    `rival_politica` (cualquier política congelada, por ejemplo la foto de otro agente).
+    """
     m = nueva_mano(rng, mano=rng.randrange(2), puntos_partido=tanteador_al_azar(rng))
     aprenden = (0, 1) if cfg.rival == "propio" else (0,)
-    rival = None if cfg.rival == "propio" else POLITICAS[cfg.rival]
+    rival = None if cfg.rival == "propio" else (rival_politica or POLITICAS[cfg.rival])
     pendiente: dict[int, tuple[str, str, int] | None] = {0: None, 1: None}  # (s, a, diferencia al decidir)
     trayectoria: dict[int, list[list]] = {0: [], 1: []}  # para Monte Carlo: [s, a, R]
 
@@ -282,10 +286,10 @@ def entrenar_mano(tabla: TablaQ, cfg: Config, rng: random.Random) -> int:
     return diferencia(0)
 
 
-def evaluar(politica, rival: str, n: int, semilla: int) -> dict:
-    """La política (greedy, sin aprender) contra un rival fijo, en las mismas n manos siempre."""
+def evaluar(politica, rival, n: int, semilla: int) -> dict:
+    """La política (sin aprender) contra un rival fijo (nombre o política), en las mismas n manos siempre."""
     rng = random.Random(semilla)
-    pols = (politica, POLITICAS[rival])
+    pols = (politica, POLITICAS[rival] if isinstance(rival, str) else rival)
     suma = suma2 = 0.0
     ganadas = 0
     for _ in range(n):
