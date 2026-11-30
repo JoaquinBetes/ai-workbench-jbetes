@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from .cartas import jerarquia
 from .motor import nueva_mano
-from .rivales import POLITICAS
+from .rivales import Politica
 
 COLUMNAS_TANTOS = ["≤7", *[str(t) for t in range(20, 34)]]
 COLUMNAS_MEJOR = ["4", "5", "6", "7 falso", "10", "11", "12", "1 falso", "2", "3", "7 oro", "7 esp.", "1 basto", "1 espada"]
@@ -101,9 +101,9 @@ class Estimacion:
         }
 
 
-def jugar_mano(politica_yo: str, politica_rival: str, rng: random.Random, yo_mano: bool) -> tuple[int, int, int, str]:
+def jugar_mano(politica_yo: Politica, politica_rival: Politica, rng: random.Random, yo_mano: bool) -> tuple[int, int, int, str]:
     """Juega una mano completa (yo = jugador 0). Devuelve tantos, mejor carta, retorno y motivo."""
-    pols = (POLITICAS[politica_yo], POLITICAS[politica_rival])
+    pols = (politica_yo, politica_rival)
     m = nueva_mano(rng, mano=0 if yo_mano else 1)
     while not m.terminada:
         j = m.actor()
@@ -112,7 +112,7 @@ def jugar_mano(politica_yo: str, politica_rival: str, rng: random.Random, yo_man
     return m.tantos(0), mejor, m.puntos[0] - m.puntos[1], m.motivo or ""
 
 
-def simular(est: Estimacion, politica_yo: str, politica_rival: str, n: int, rng: random.Random) -> None:
+def simular(est: Estimacion, politica_yo: Politica, politica_rival: Politica, n: int, rng: random.Random) -> None:
     """Agrega n manos a la estimación, alternando quién es mano."""
     for _ in range(n):
         yo_mano = est.total.n % 2 == 0

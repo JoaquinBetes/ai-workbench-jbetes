@@ -8,11 +8,30 @@ Mesa (vos sos el jugador 0; el rival, el 1)
   POST   /truco/partidos/{id}/repartir      siguiente mano
   GET    /truco/historial                   partidos guardados y estadísticas por rival
 
+Consejo
+  GET    /truco/partidos/{id}/consejo?agente=N   Q(s,a) de un agente para tu decisión actual
+
 Monte Carlo
   POST   /truco/montecarlo                  juega N manos entre dos políticas (SSE)
 
+Agentes que aprenden
+  POST   /truco/entrenar                    entrena una tabla Q (SSE); guarda fotos en el camino
+  GET    /truco/entrenamientos              entrenamientos con su curva y sus agentes
+  DELETE /truco/entrenamientos/{id}         borra un entrenamiento y sus agentes
+  GET    /truco/agentes/{id}/aprendido      resúmenes de la tabla Q
+
+Una política se nombra "aleatorio", "heuristico" o "agente:<id>" (la tabla Q de ese agente, greedy).
+
 Los partidos en juego viven en memoria (un reinicio los corta); cada mano terminada
 se guarda en Postgres. Si la base no responde, se juega igual y se avisa.
+
+Eventos del SSE de entrenamiento:
+  {"type": "inicio",   "entrenamiento_id": id | null, "episodios": n}
+  {"type": "progreso", "punto": {...}, "estados": e, "pares": p}   en cada punto de evaluación
+  {"type": "agente",   "agente": {...}}                             una foto guardada
+  {"type": "aviso",    "message": "..."}
+  {"type": "fin",      "entrenamiento": {...}}
+  {"type": "error",    "message": "..."}
 
 Eventos del SSE de Monte Carlo:
   {"type": "inicio",   "episodios": n}
@@ -35,11 +54,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from sqlalchemy.orm import selectinload
+
 from ..db import Sesion
-from ..truco.modelos import TrucoMano, TrucoPartido
+from ..truco import agente as ag
+from ..truco.modelos import TrucoAgente, TrucoEntrenamiento, TrucoMano, TrucoPartido
 from ..truco.montecarlo import Estimacion, simular
 from ..truco.motor import Partido
-from ..truco.rivales import DESCRIPCIONES, POLITICAS
+from ..truco.rivales import DESCRIPCIONES, POLITICAS, Politica
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/truco", tags=["truco"])
@@ -48,12 +70,65 @@ YO, RIVAL = 0, 1
 MAX_EN_MEMORIA = 50
 
 
+# --- Políticas: las fijas y las de los agentes guardados ----------------------------
+
+_tablas: dict[int, ag.TablaQ] = {}  # cache de tablas Q ya leídas de la base
+
+
+async def _tabla(agente_id: int) -> ag.TablaQ:
+    if agente_id not in _tablas:
+        try:
+            async with Sesion() as sesion:
+                fila = await sesion.get(TrucoAgente, agente_id)
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"La base de datos no responde: {e}") from None
+        if fila is None:
+            raise HTTPException(status_code=404, detail="Ese agente no existe.")
+        _tablas[agente_id] = ag.TablaQ.de_json(fila.tabla)
+    return _tablas[agente_id]
+
+
+def _id_agente(nombre: str) -> int | None:
+    if nombre.startswith("agente:") and nombre[7:].isdigit():
+        return int(nombre[7:])
+    return None
+
+
+async def _politica(nombre: str) -> Politica:
+    if nombre in POLITICAS:
+        return POLITICAS[nombre]
+    agente_id = _id_agente(nombre)
+    if agente_id is None:
+        raise HTTPException(status_code=422, detail=f"Política desconocida: {nombre}")
+    return ag.politica_de(await _tabla(agente_id))
+
+
+def _nombre_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
+    return f"{ag.NOMBRE_ALGORITMO.get(e.algoritmo, e.algoritmo)} #{e.id} · {a.episodios:,} manos".replace(",", ".")
+
+
+def _agente_json(a: TrucoAgente, e: TrucoEntrenamiento) -> dict:
+    return {
+        "id": a.id,
+        "politica": f"agente:{a.id}",
+        "nombre": _nombre_agente(a, e),
+        "entrenamiento_id": e.id,
+        "algoritmo": e.algoritmo,
+        "rival": e.rival,
+        "episodios": a.episodios,
+        "estados": a.estados,
+        "pares": a.pares,
+        "evaluacion": a.evaluacion,
+    }
+
+
 class Mesa:
     """Un partido en juego: el motor, la política del rival y su fila en la base."""
 
-    def __init__(self, id_: int, rival: str, a_puntos: int, semilla: int | None):
+    def __init__(self, id_: int, rival: str, politica: Politica, a_puntos: int, semilla: int | None):
         self.id = id_
         self.rival = rival
+        self.politica = politica
         self.partido = Partido(a_puntos=a_puntos, semilla=semilla)
         self.rng = random.Random(None if semilla is None else semilla + 1)
         self.db_id: int | None = None
@@ -91,9 +166,8 @@ def _estado(mesa: Mesa) -> dict:
 def _jugar_rival(mesa: Mesa) -> None:
     """El rival actúa mientras sea su turno."""
     mano = mesa.partido.mano_actual
-    politica = POLITICAS[mesa.rival]
     while mano and not mano.terminada and mano.actor() == RIVAL:
-        mano.aplicar(RIVAL, politica(mano.observacion(RIVAL, con_eventos=False), mesa.rng))
+        mano.aplicar(RIVAL, mesa.politica(mano.observacion(RIVAL, con_eventos=False), mesa.rng))
 
 
 async def _guardar_partido(mesa: Mesa) -> None:
@@ -159,22 +233,43 @@ async def _repartir(mesa: Mesa) -> None:
 
 @router.get("/rivales")
 async def rivales():
-    return [{"id": k, "descripcion": DESCRIPCIONES[k]} for k in POLITICAS]
+    """Las políticas fijas y, si la base responde, los agentes guardados."""
+    fijas = [{"id": k, "nombre": {"heuristico": "Heurístico", "aleatorio": "Aleatorio"}[k], "descripcion": DESCRIPCIONES[k], "agente": None} for k in POLITICAS]
+    try:
+        async with Sesion() as sesion:
+            filas = (
+                await sesion.execute(
+                    select(TrucoAgente, TrucoEntrenamiento)
+                    .join(TrucoEntrenamiento, TrucoAgente.entrenamiento_id == TrucoEntrenamiento.id)
+                    .order_by(TrucoAgente.id.desc())
+                )
+            ).all()
+    except Exception:
+        filas = []
+    agentes = [
+        {"id": f"agente:{a.id}", "nombre": _nombre_agente(a, e), "descripcion": _descripcion_agente(a, e), "agente": _agente_json(a, e)}
+        for a, e in filas
+    ]
+    return fijas + agentes
+
+
+def _descripcion_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
+    contra = {"propio": "contra sí mismo", "heuristico": "contra el heurístico", "aleatorio": "contra el aleatorio"}.get(e.rival, e.rival)
+    return f"Tabla Q entrenada {contra}. Juega la acción de mayor Q; si nunca vio la situación, juega como el heurístico."
 
 
 class PartidoEntrada(BaseModel):
-    rival: str = Field("heuristico", description="aleatorio | heuristico")
+    rival: str = Field("heuristico", max_length=40, description="aleatorio | heuristico | agente:<id>")
     a_puntos: int = Field(15, description="15 o 30")
     semilla: int | None = None
 
 
 @router.post("/partidos")
 async def empezar(req: PartidoEntrada):
-    if req.rival not in POLITICAS:
-        raise HTTPException(status_code=422, detail=f"Rival desconocido: {req.rival}")
     if req.a_puntos not in (15, 30):
         raise HTTPException(status_code=422, detail="El partido es a 15 o a 30.")
-    mesa = Mesa(next(_ids), req.rival, req.a_puntos, req.semilla)
+    politica = await _politica(req.rival)
+    mesa = Mesa(next(_ids), req.rival, politica, req.a_puntos, req.semilla)
     _mesas[mesa.id] = mesa
     while len(_mesas) > MAX_EN_MEMORIA:  # los más viejos se van
         _mesas.pop(next(iter(_mesas)))
@@ -217,6 +312,16 @@ async def repartir(id_: int):
         raise HTTPException(status_code=409, detail="La mano todavía no terminó.")
     await _repartir(mesa)
     return _estado(mesa)
+
+
+@router.get("/partidos/{id_}/consejo")
+async def consejo(id_: int, agente: int):
+    """Qué opina un agente de tu decisión actual: su clave de estado y Q(s,a) de cada acción."""
+    mesa = _mesa(id_)
+    mano = mesa.partido.mano_actual
+    if mano is None or mano.terminada or mano.actor() != YO:
+        return {"estado": None, "descripcion": [], "opciones": [], "elige": None, "conocido": False}
+    return ag.consejo(await _tabla(agente), mano.observacion(YO, con_eventos=False))
 
 
 @router.get("/historial")
@@ -274,8 +379,8 @@ async def historial():
 
 
 class MonteCarloEntrada(BaseModel):
-    yo: str = Field("heuristico", description="política del jugador cuyo valor se estima")
-    rival: str = Field("heuristico")
+    yo: str = Field("heuristico", max_length=40, description="política del jugador cuyo valor se estima")
+    rival: str = Field("heuristico", max_length=40)
     episodios: int = Field(20000, ge=100, le=500_000)
     semilla: int | None = 42
 
@@ -286,9 +391,7 @@ def _sse(evento: dict) -> str:
 
 @router.post("/montecarlo")
 async def montecarlo(req: MonteCarloEntrada):
-    for pol in (req.yo, req.rival):
-        if pol not in POLITICAS:
-            raise HTTPException(status_code=422, detail=f"Política desconocida: {pol}")
+    pol_yo, pol_rival = await _politica(req.yo), await _politica(req.rival)
 
     async def eventos() -> AsyncIterator[str]:
         est = Estimacion()
@@ -304,7 +407,7 @@ async def montecarlo(req: MonteCarloEntrada):
                 if marca <= hechos:
                     continue
                 # Cada tramo corre en un hilo: la app sigue respondiendo mientras simula.
-                await asyncio.to_thread(simular, est, req.yo, req.rival, marca - hechos, rng)
+                await asyncio.to_thread(simular, est, pol_yo, pol_rival, marca - hechos, rng)
                 hechos = marca
                 est.marcar_curva()
                 ahora = time.perf_counter()
@@ -318,3 +421,186 @@ async def montecarlo(req: MonteCarloEntrada):
     return StreamingResponse(
         eventos(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     )
+
+
+# --- Agentes que aprenden ----------------------------------------------------------
+
+EVAL_N = 1000  # manos por rival en cada punto de la curva
+EVAL_FINAL_N = 3000
+SEMILLA_EVAL = 777  # las mismas manos para todos los agentes: la comparación es pareada
+FOTOS = (1_000, 10_000, 100_000)  # además de la última
+
+
+class EntrenamientoEntrada(BaseModel):
+    algoritmo: str = Field("q_learning", description="monte_carlo | sarsa | q_learning")
+    rival: str = Field("propio", description="propio (contra sí mismo) | heuristico | aleatorio")
+    episodios: int = Field(50_000, ge=1_000, le=500_000)
+    alfa: float = Field(0.1, gt=0, le=1)
+    gamma: float = Field(1.0, ge=0, le=1)
+    epsilon: float = Field(0.1, ge=0, le=1)
+    semilla: int | None = 42
+
+
+def _marcas(total: int) -> list[int]:
+    """Puntos de evaluación en escala logarítmica, más las fotos y el final."""
+    marcas = {round(10 ** (k / 4)) for k in range(10, 40)}  # de ~316 a ~8 millones
+    marcas |= set(FOTOS)
+    return sorted(m for m in marcas | {total} if 0 < m <= total)
+
+
+def _entrenar_tramo(tabla: ag.TablaQ, cfg: ag.Config, n: int, rng: random.Random) -> float:
+    suma = 0
+    for _ in range(n):
+        suma += ag.entrenar_mano(tabla, cfg, rng)
+    return suma / n
+
+
+def _evaluar(tabla: ag.TablaQ, n: int) -> dict:
+    politica = ag.politica_de(tabla)
+    return {rival: ag.evaluar(politica, rival, n, SEMILLA_EVAL) for rival in ("heuristico", "aleatorio")}
+
+
+def _entrenamiento_json(e: TrucoEntrenamiento, agentes: list[TrucoAgente] | None = None) -> dict:
+    return {
+        "id": e.id,
+        "algoritmo": e.algoritmo,
+        "rival": e.rival,
+        "episodios": e.episodios,
+        "alfa": e.alfa,
+        "gamma": e.gamma,
+        "epsilon": e.epsilon,
+        "semilla": e.semilla,
+        "curva": e.curva,
+        "estado": e.estado,
+        "segundos": e.segundos,
+        "creado": e.creado.isoformat() if e.creado else None,
+        "agentes": [_agente_json(a, e) for a in (agentes if agentes is not None else e.agentes)],
+    }
+
+
+@router.post("/entrenar")
+async def entrenar(req: EntrenamientoEntrada):
+    if req.algoritmo not in ag.ALGORITMOS:
+        raise HTTPException(status_code=422, detail=f"Algoritmo desconocido: {req.algoritmo}")
+    if req.rival not in ("propio", *POLITICAS):
+        raise HTTPException(status_code=422, detail=f"Rival de entrenamiento desconocido: {req.rival}")
+    cfg = ag.Config(algoritmo=req.algoritmo, rival=req.rival, alfa=req.alfa, gamma=req.gamma, epsilon=req.epsilon)
+
+    async def eventos() -> AsyncIterator[str]:
+        tabla = ag.TablaQ()
+        rng = random.Random(req.semilla)
+        curva: list[dict] = []
+        t0 = time.perf_counter()
+        entrenamiento_id: int | None = None
+        try:
+            async with Sesion() as sesion:
+                fila = TrucoEntrenamiento(
+                    algoritmo=req.algoritmo, rival=req.rival, episodios=req.episodios,
+                    alfa=req.alfa, gamma=req.gamma, epsilon=req.epsilon, semilla=req.semilla, curva=[],
+                )
+                sesion.add(fila)
+                await sesion.commit()
+                entrenamiento_id = fila.id
+        except Exception as e:
+            log.warning("No se pudo guardar el entrenamiento: %s", e)
+        yield _sse({"type": "inicio", "entrenamiento_id": entrenamiento_id, "episodios": req.episodios})
+        if entrenamiento_id is None:
+            yield _sse({"type": "aviso", "message": "La base de datos no responde: el agente se entrena igual, pero no se va a guardar."})
+
+        estado_final = "error"
+        try:
+            hechos = 0
+            for marca in _marcas(req.episodios):
+                media = await asyncio.to_thread(_entrenar_tramo, tabla, cfg, marca - hechos, rng)
+                hechos = marca
+                es_foto = marca in FOTOS or marca == req.episodios
+                ev = await asyncio.to_thread(_evaluar, tabla, EVAL_FINAL_N if marca == req.episodios else EVAL_N)
+                punto = {
+                    "n": marca,
+                    "entrenamiento": media,
+                    "heuristico": ev["heuristico"],
+                    "aleatorio": ev["aleatorio"],
+                    "estados": tabla.estados,
+                    "pares": tabla.pares,
+                    "segundos": time.perf_counter() - t0,
+                }
+                curva.append(punto)
+                yield _sse({"type": "progreso", "punto": punto})
+                if es_foto and entrenamiento_id is not None:
+                    foto = tabla.copia()
+                    try:
+                        async with Sesion() as sesion:
+                            e = await sesion.get(TrucoEntrenamiento, entrenamiento_id)
+                            a = TrucoAgente(
+                                entrenamiento_id=entrenamiento_id, episodios=marca, estados=foto.estados,
+                                pares=foto.pares, evaluacion=ev, tabla=foto.a_json(),
+                            )
+                            sesion.add(a)
+                            e.curva = list(curva)
+                            await sesion.commit()
+                            _tablas[a.id] = foto
+                            yield _sse({"type": "agente", "agente": _agente_json(a, e)})
+                    except Exception as e:
+                        log.warning("No se pudo guardar el agente: %s", e)
+                        yield _sse({"type": "aviso", "message": "No se pudo guardar esta foto del agente."})
+            estado_final = "listo"
+        except asyncio.CancelledError:
+            estado_final = "cancelado"
+            raise
+        except Exception as e:
+            yield _sse({"type": "error", "message": str(e)})
+        finally:
+            if entrenamiento_id is not None:
+                try:
+                    async with Sesion() as sesion:
+                        e = await sesion.get(TrucoEntrenamiento, entrenamiento_id)
+                        if e:
+                            e.curva, e.estado, e.segundos = list(curva), estado_final, time.perf_counter() - t0
+                            await sesion.commit()
+                except Exception as e:
+                    log.warning("No se pudo cerrar el entrenamiento: %s", e)
+        if estado_final == "listo":
+            datos = None
+            if entrenamiento_id is not None:
+                try:
+                    async with Sesion() as sesion:
+                        e = await sesion.get(TrucoEntrenamiento, entrenamiento_id, options=[selectinload(TrucoEntrenamiento.agentes)])
+                        datos = _entrenamiento_json(e)
+                except Exception:
+                    datos = None
+            yield _sse({"type": "fin", "entrenamiento": datos, "estados": tabla.estados, "pares": tabla.pares})
+
+    return StreamingResponse(
+        eventos(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
+
+
+@router.get("/entrenamientos")
+async def entrenamientos():
+    try:
+        async with Sesion() as sesion:
+            filas = (
+                await sesion.scalars(
+                    select(TrucoEntrenamiento).options(selectinload(TrucoEntrenamiento.agentes)).order_by(TrucoEntrenamiento.id.desc()).limit(50)
+                )
+            ).all()
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"La base de datos no responde: {e}") from None
+    return [_entrenamiento_json(e) for e in filas]
+
+
+@router.delete("/entrenamientos/{id_}", status_code=204)
+async def borrar_entrenamiento(id_: int):
+    async with Sesion() as sesion:
+        e = await sesion.get(TrucoEntrenamiento, id_, options=[selectinload(TrucoEntrenamiento.agentes)])
+        if e is None:
+            raise HTTPException(status_code=404, detail="Ese entrenamiento no existe.")
+        for a in e.agentes:
+            _tablas.pop(a.id, None)
+        await sesion.delete(e)
+        await sesion.commit()
+
+
+@router.get("/agentes/{id_}/aprendido")
+async def aprendido(id_: int):
+    return ag.lo_aprendido(await _tabla(id_))
