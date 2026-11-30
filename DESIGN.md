@@ -57,6 +57,14 @@ SOFTMAX, KV CACHE, LOGITS…).
   Por qué: el dueño quiere el verde medio neón de las consolas de los 90.
   <!-- 2026-11-23: "esa estética y ese color verde medio neón que parece propio de una consola que remite a la idea como de hackers en los 90... podríamos usar una paleta de colores con ese verde de neón y no la paleta que estamos usando actualmente." -->
 
+- **La sección de aprendizaje por refuerzo es naranja flúor.** Es el mismo mundo (consola,
+  placa, ASCII, tipografía): solo cambia la voz. Cada token verde tiene su análogo naranja, con
+  el mismo trabajo y un contraste equivalente. El cambio lo hace `App` al entrar en una vista
+  de la sección (`data-seccion="refuerzo"` en `<html>`) y se deshace al salir; no se anima.
+  En la barra, las vistas de RL van en un grupo aparte, con su rótulo, y la marca dice `lab.rl`.
+  Por qué: el dueño quiere que el color diga en qué sección del laboratorio está.
+  <!-- 2026-11-30: "al cambiar de sesión, lo que hoy en día es como en una especie de verde flúor, se haga en una especie de naranja flúor, como el análogo al verde que estamos usando, pero en naranja, como para simbolizar que estamos en la sección de aprendizaje por refuerzo." -->
+
 ### Contraste
 
 Se mide con WCAG 2 (el mínimo legal: 4,5:1 para texto, 3:1 para texto grande y para bordes de
@@ -77,6 +85,26 @@ Lc 90 encandila en oscuro y aparece el "halo" alrededor de las letras). Valores 
 | `--pista` | #1d6a3b | — | — | Cobre bajo la máscara: las pistas de la placa |
 
 - Superficies: `--bg` #030806, `--panel` #050d08, `--raised` #0a1a10, `--sunken` #010302.
+
+Sección de refuerzo (`:root[data-seccion="refuerzo"]`), contra su `--panel` #0d0805:
+
+| Token | Valor | WCAG | APCA | Análogo de |
+|---|---|---|---|---|
+| `--ink` | #ffcd98 | 13,7:1 | Lc -82 | texto de lectura |
+| `--ink-2` | #f9bd87 | 12:1 | Lc -74 | texto secundario |
+| `--muted` | #e8aa77 | 9,9:1 | Lc -63 | etiquetas |
+| `--accent` | #ffa64f | 10,3:1 | Lc -65 | naranja flúor encendido |
+| `--doubt` | #7fd3e6 | 11,7:1 | Lc -72 | la duda pasa a cian: el ámbar se perdería en el naranja |
+| `--danger` | #ff8aa6 | 9:1 | Lc -59 | error, más rosado para separarse del naranja |
+| `--borde-campo` | #8f5c36 | 3,6:1 | — | bordes de campos |
+
+- Superficies: `--bg` #080503, `--panel` #0d0805, `--raised` #1a100a, `--sunken` #030201;
+  serigrafía #ebdfd5, pista #6a3a1d.
+- Serie de gráficos: #d9782a · #3a93d0 · #2aa961 · #b569c9 (naranja, azul, verde, violeta),
+  validada con dataviz contra #0d0805.
+- three.js y recharts leen la paleta de la sección con `useTintas()` (`lib/tintas.ts`): las vistas
+  de RL envuelven su contenido con `ContextoTintas` y `TINTAS_REFUERZO`. Los lienzos ASCII vuelven
+  a leer las variables cuando cambia `data-seccion`.
 - El fósforo encendido es un poco menos saturado que el neón puro: en fondo oscuro, un color muy
   saturado "vibra" y cansa la vista (Material Design, tema oscuro).
 - Serie de gráficos: #2aa961 · #3a93d0 · #c4831c · #c75a8d (fósforo, azul, ámbar, magenta),
@@ -169,7 +197,8 @@ Tres voces, cada una con un trabajo:
 - Escenas: placa de fondo con pulsos (`crearEscenaFondo`), chip SAMPLER con tokens que salen
   (`crearEscenaChip`), globo de ciberespacio (`escenaGlobo`), ojo tramado que sigue al puntero
   (`escenaOjo`), toro de Sloane (`escenaToro`), lluvia de muestras (`escenaMuestras`), cubo
-  (`escenaCubo`), diana con dardos para la evaluación (`escenaDiana`). Cada estado vacío lleva una,
+  (`escenaCubo`), diana con dardos para la evaluación (`escenaDiana`), reparto de truco: tres
+  cartas boca arriba y tres boca abajo (`escenaReparto`). Cada estado vacío lleva una,
   con su descripción para lectores de pantalla.
 - La placa del fondo es calma: ~9 % de la pantalla con pistas, pocas señales de ambiente; los
   pulsos fuertes son los de los tokens. Se puede ocultar del todo desde la paleta.
@@ -202,9 +231,11 @@ Tres voces, cada una con un trabajo:
 - Objetivos: 24 px como mínimo (WCAG 2.5.8); en pantallas táctiles, 44 px.
 - Campos: borde de 3,6:1, etiqueta visible y asociada (`<label for>`), 16 px en pantallas
   táctiles (así iOS no hace zoom al enfocar).
-- Atajos: `Ctrl K` paleta, `Alt 1/2/3/4` vistas, `/` al campo, `← →` tokens, `1…9` forzar
+- Atajos: `Ctrl K` paleta, `Alt 1…5` vistas (5 = Truco), `/` al campo, `← →` tokens, `1…9` forzar
   alternativa, `Esc` detener, `?` lista de atajos. Las pistas de teclado se esconden en pantallas
   táctiles (`.solo-teclado`).
+- En la mesa de Truco: `1…3` tiran una carta, `Q` quiero, `N` no quiero, `E` envido, `T` truco (o
+  subir), `R` repartir. Solo con la mesa a la vista.
 - Las zonas con scroll propio se pueden enfocar con el teclado (`tabIndex={0}` y un nombre).
   Las tablas anchas van en un envoltorio `relative overflow-x-auto`: sin `relative`, un `.sr-only`
   de adentro se escapa y la página entera scrollea de costado.
