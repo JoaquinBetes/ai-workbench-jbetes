@@ -117,11 +117,11 @@ export function BarraSuperior({
         <button
           type="button"
           onClick={onPaleta}
-          aria-label="Buscar o ejecutar: abrir la paleta de comandos"
           className="field flex h-[34px] w-72 items-center gap-2 whitespace-nowrap text-left text-muted transition-colors hover:border-[var(--ink-3)] max-lg:w-auto"
         >
           <Search className="h-3.5 w-3.5" aria-hidden />
-          <span className="flex-1 truncate text-label max-lg:hidden">Buscar o ejecutar…</span>
+          <span className="flex-1 truncate text-label max-lg:sr-only">Buscar o ejecutar…</span>
+          <span className="sr-only">(paleta de comandos)</span>
           <span className="solo-teclado"><Teclas teclas={[mac ? "⌘" : "Ctrl", "K"]} /></span>
         </button>
         <span
