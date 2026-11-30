@@ -45,6 +45,7 @@ ai-workbench-jbetes/
 │                               GET  /api/eval/mapa        embeddings proyectados a 3D
 │           └── truco.py        /api/truco/partidos        la mesa: jugar contra una política fija
 │                               POST /api/truco/montecarlo V(s) por Monte Carlo (SSE)
+│                               POST /api/truco/entrenar   entrenar un agente (SSE)
 ├── frontend/
 │   ├── package.json
 │   ├── vite.config.ts          en desarrollo reenvía /api al backend
@@ -108,7 +109,7 @@ Se toman los conceptos de la materia (MDP, Bellman, programación dinámica, Mon
 diferencia temporal) y se aplican a un problema propio: el Truco argentino.
 
 - [x] **T1 — El motor y la mesa:** reglas del truco escritas desde cero (sin Gym) con tests, mesa para jugar contra políticas fijas, manos guardadas en Postgres y predicción de V(s) por Monte Carlo
-- [ ] **T2 — El agente aprende:** control Monte Carlo, SARSA y Q-Learning jugando contra sí mismo
+- [x] **T2 — El agente aprende:** tablas Q entrenadas con control Monte Carlo, SARSA o Q-Learning, contra sí mismo o contra una política fija; curvas de aprendizaje, fotos del agente para jugarle y Q(s,a) de cada decisión en la mesa
 - [ ] **T3 — Mentir:** faroles, política estocástica, cuánto se puede explotar a un agente
 - [ ] **T4 — Contra el LLM:** `qwen3:8b` juega con salidas estructuradas; torneo con Elo
 - [ ] **T5 — Red neuronal en la GPU:** partido completo a 30, con falta envido
@@ -185,6 +186,7 @@ El entorno es un truco de dos jugadores, sin flor, a 15 o a 30, escrito desde ce
 | `motor.py` | Una `Mano` es un episodio: `actor()`, `legales(j)`, `aplicar(j, a)`, `observacion(j)`; `Partido` encadena manos |
 | `rivales.py` | Políticas fijas: aleatoria (π(a\|s) uniforme) y heurística (reglas a mano, determinista) |
 | `montecarlo.py` | Juega N manos y estima V(s) promediando el retorno G = puntos míos − del rival |
+| `agente.py` | La tabla Q: resumen del estado, acciones relativas ("alta", "media", "baja"), y las actualizaciones de Monte Carlo, SARSA y Q-Learning |
 
 Reglas que se eligieron: el envido se canta en la primera baza antes de tirar y "va primero" si
 te cantan truco; envido, envido-envido, real envido y falta envido; subir el truco solo puede el
@@ -195,6 +197,21 @@ La observación de cada jugador nunca incluye las cartas del rival (hasta que te
 lo que ve el agente no es el estado completo. En la mesa, la columna derecha muestra justamente
 eso. Los partidos en juego viven en memoria; cada mano terminada se guarda en `truco_manos`
 (cartas, eventos y puntos), que es la experiencia para la entrega T2.
+
+### El agente que aprende
+
+La observación tiene demasiadas combinaciones para una tabla, así que el agente la resume en una
+clave: qué tiene que decidir, cómo salieron las bazas, si es mano, sus cartas por categoría de
+fuerza, la carta del rival en la mesa, sus tantos por tramos (mientras el envido se juega), cuánto
+valdría la falta y el estado del truco. Las cartas se juegan por lugar ("alta", "media", "baja").
+La recompensa es la diferencia de puntos desde su decisión anterior (el envido paga al resolverse).
+
+Cada mano de entrenamiento arranca con un tanteador al azar, así el falta envido vale lo que
+valdría en un partido. En cada punto de la curva se lo hace jugar sin explorar contra las dos
+políticas fijas, siempre en las mismas manos. Se guardan fotos de la tabla a las 1.000, 10.000 y
+100.000 manos y al final (`truco_entrenamientos`, `truco_agentes`); cada foto es un rival para la
+mesa y una política para Monte Carlo (`agente:<id>`). Si una foto nunca vio una situación, juega
+como el heurístico.
 
 ## Desarrollo (en el servidor, con VS Code Remote)
 
