@@ -664,3 +664,64 @@ export const escenaDiana: Escena = ({ t, cols, rows, aspecto, poner }) => {
     }
   }
 };
+
+/**
+ * Reparto de Truco: del mazo del centro salen seis cartas, una para cada lado,
+ * de a una. Las de abajo (las tuyas) se dan vuelta; las de arriba (las del
+ * rival) quedan boca abajo: lo que el agente ve y lo que no.
+ */
+export const escenaReparto: Escena = ({ t, cols, rows, poner }) => {
+  const W = 7, H = 4;
+  const ciclo = 7.5;
+  const tc = t % ciclo;
+  const cx = Math.floor(cols / 2);
+  const slots = [cx - 13, cx - 4, cx + 5];
+  const yArriba = 0, yAbajo = Math.max(H + 6, rows - H - 1), yMazo = Math.floor((yArriba + yAbajo) / 2);
+  const mias = [["1", "esp"], ["7", "oro"], ["3", "cop"]];
+
+  const carta = (x: number, y: number, cara: string[] | null, alpha: number, tinta: Tinta = "ink") => {
+    x = Math.round(x);
+    y = Math.round(y);
+    for (let i = 1; i < W - 1; i++) {
+      poner(x + i, y, "─", alpha, tinta);
+      poner(x + i, y + H - 1, "─", alpha, tinta);
+    }
+    for (let j = 1; j < H - 1; j++) {
+      poner(x, y + j, "│", alpha, tinta);
+      poner(x + W - 1, y + j, "│", alpha, tinta);
+    }
+    poner(x, y, "┌", alpha, tinta);
+    poner(x + W - 1, y, "┐", alpha, tinta);
+    poner(x, y + H - 1, "└", alpha, tinta);
+    poner(x + W - 1, y + H - 1, "┘", alpha, tinta);
+    for (let j = 1; j < H - 1; j++)
+      for (let i = 1; i < W - 1; i++) {
+        if (!cara) poner(x + i, y + j, (i + j) % 2 ? "░" : "▒", alpha * 0.45, "muted");
+      }
+    if (cara) {
+      for (let k = 0; k < cara[0].length; k++) poner(x + 1 + k, y + 1, cara[0][k], alpha, "accent");
+      for (let k = 0; k < cara[1].length; k++) poner(x + W - 1 - cara[1].length + k, y + 2, cara[1][k], alpha, tinta);
+    }
+  };
+
+  // el mazo, siempre en el centro
+  carta(cx - 4, yMazo, null, 0.55, "muted");
+  const suave = (u: number) => u * u * (3 - 2 * u);
+  for (let k = 0; k < 6; k++) {
+    const sale = 0.4 + k * 0.45;
+    const u = Math.max(0, Math.min(1, (tc - sale) / 0.35));
+    if (u <= 0) continue;
+    const abajo = k % 2 === 0;
+    const destinoX = slots[Math.floor(k / 2)];
+    const destinoY = abajo ? yAbajo : yArriba;
+    const x = cx - 4 + (destinoX - (cx - 4)) * suave(u);
+    const y = yMazo + (destinoY - yMazo) * suave(u);
+    const vuelta = abajo && tc > 3.4 + Math.floor(k / 2) * 0.25;
+    carta(x, y, vuelta ? mias[Math.floor(k / 2)] : null, u < 1 ? 0.6 : 0.85, vuelta ? "ink" : "muted");
+  }
+  if (tc > 4.6 && tc < 7 && Math.floor(tc * 2.5) % 2 === 0) {
+    const msg = "¡TRUCO!";
+    const x0 = cx + 6;
+    for (let i = 0; i < msg.length; i++) poner(x0 + i, yMazo + 1, msg[i], 0.95, "accent");
+  }
+};

@@ -4,7 +4,9 @@ import Chat from "./components/Chat";
 import Comparador, { MODOS_COMPARADOR, type IdModo } from "./components/comparador/Comparador";
 import Evaluacion from "./components/evaluacion/Evaluacion";
 import Playground from "./components/playground/Playground";
-import { BarraEstado, BarraSuperior, HojaAtajos, PaletaComandos, VISTAS, type IdVista } from "./components/shell/Shell";
+import { BarraEstado, BarraSuperior, HojaAtajos, PaletaComandos, VISTAS, seccionDe, type IdVista } from "./components/shell/Shell";
+import Truco from "./components/truco/Truco";
+import { ContextoTintas, TINTAS_REFUERZO } from "./lib/tintas";
 import { escribiendo, useComandos } from "./lib/comandos";
 import { movimiento, useMovimiento } from "./lib/movimiento";
 
@@ -44,6 +46,14 @@ export default function App() {
     setVisitadas((prev) => (prev.has(v) ? prev : new Set(prev).add(v)));
   };
   const enMovimiento = useMovimiento();
+
+  // La sección de aprendizaje por refuerzo pinta todo en naranja flúor (index.css).
+  const seccion = seccionDe(vista);
+  useEffect(() => {
+    const raiz = document.documentElement;
+    if (seccion === "refuerzo") raiz.dataset.seccion = "refuerzo";
+    else delete raiz.dataset.seccion;
+  }, [seccion]);
 
   useComandos("app", [
     ...VISTAS.map((v) => ({
@@ -89,7 +99,7 @@ export default function App() {
         setPaleta((p) => !p);
         return;
       }
-      const digito = /^Digit([1-4])$/.exec(e.code);
+      const digito = /^Digit([1-5])$/.exec(e.code);
       if (digito && (e.altKey || e.ctrlKey || e.metaKey) && !e.shiftKey) {
         e.preventDefault();
         ir(VISTAS[Number(digito[1]) - 1].id);
@@ -154,6 +164,13 @@ export default function App() {
           {visitadas.has("evaluacion") && (
             <div hidden={vista !== "evaluacion"} className={`h-full max-lg:h-auto ${quietas.has("evaluacion") ? "quieta" : ""}`}>
               <Evaluacion activa={vista === "evaluacion"} />
+            </div>
+          )}
+          {visitadas.has("truco") && (
+            <div hidden={vista !== "truco"} className={`h-full max-lg:h-auto ${quietas.has("truco") ? "quieta" : ""}`}>
+              <ContextoTintas.Provider value={TINTAS_REFUERZO}>
+                <Truco activa={vista === "truco"} />
+              </ContextoTintas.Provider>
             </div>
           )}
           {visitadas.has("chat") && (
