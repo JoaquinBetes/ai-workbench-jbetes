@@ -2,7 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { escenaCubo } from "../../lib/ascii";
 import { entero, num, porcentaje } from "../../lib/formato";
-import { NOMBRE_POLITICA, verHistorial, type Historial as THistorial } from "../../lib/truco";
+import { nombrePolitica, verHistorial, type Historial as THistorial, type Rival } from "../../lib/truco";
 import { Vacio } from "../ui/Vista";
 
 const ESTADO: Record<string, { texto: string; clase: string }> = {
@@ -12,7 +12,7 @@ const ESTADO: Record<string, { texto: string; clase: string }> = {
   abandonado: { texto: "abandonado", clase: "" },
 };
 
-export default function Historial({ activa }: { activa: boolean }) {
+export default function Historial({ activa, rivales }: { activa: boolean; rivales: Rival[] }) {
   const [datos, setDatos] = useState<THistorial | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,7 +26,7 @@ export default function Historial({ activa }: { activa: boolean }) {
     if (activa) cargar();
   }, [activa]);
 
-  const rivales = Object.entries(datos?.por_rival ?? {});
+  const porRival = Object.entries(datos?.por_rival ?? {});
 
   return (
     <section className="panel enter flex min-h-0 flex-1 flex-col" style={{ ["--delay" as string]: "90ms" }} aria-label="Historial de partidos">
@@ -48,11 +48,11 @@ export default function Historial({ activa }: { activa: boolean }) {
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto max-lg:overflow-visible" tabIndex={0} aria-label="Partidos y resumen por rival">
           <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3 border-b border-line p-4">
-            {rivales.map(([rival, r]) => {
+            {porRival.map(([rival, r]) => {
               const g = r.manos ? (r.puntos_yo - r.puntos_rival) / r.manos : null;
               return (
                 <div key={rival} className="border border-line px-4 py-3">
-                  <div className="label">Contra el {NOMBRE_POLITICA[rival]?.toLowerCase() ?? rival}</div>
+                  <div className="label">Contra {nombrePolitica(rival, rivales)}</div>
                   <div className="lectura mt-1 text-[24px] leading-none text-ink">
                     {g === null ? "—" : `${g >= 0 ? "+" : "−"}${num(Math.abs(g), 2)}`}
                     <span className="ml-1 text-label text-muted">pts por mano</span>
@@ -82,7 +82,7 @@ export default function Historial({ activa }: { activa: boolean }) {
                 {datos.partidos.map((p) => (
                   <tr key={p.id} className="border-b border-line">
                     <td className="num px-4 py-2 text-muted">{p.id}</td>
-                    <td className="px-4 py-2 text-ink">{NOMBRE_POLITICA[p.rival] ?? p.rival}</td>
+                    <td className="px-4 py-2 text-ink">{nombrePolitica(p.rival, rivales)}</td>
                     <td className="num px-4 py-2 text-ink-2">{p.a_puntos}</td>
                     <td className="num px-4 py-2 text-ink">
                       {p.puntos_yo} a {p.puntos_rival}

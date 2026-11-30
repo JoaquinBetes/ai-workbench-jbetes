@@ -2,7 +2,7 @@
 
 Cada mano guarda las cartas de los dos, todo lo que pasó (los eventos del motor, con
 jugador 0 = vos y 1 = el rival) y los puntos. Es la experiencia de la que va a
-aprender el agente en la entrega T2.
+aprender el agente.
 """
 
 from datetime import datetime
@@ -48,3 +48,43 @@ class TrucoMano(Base):
     creada: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     partido: Mapped[TrucoPartido] = relationship(back_populates="manos")
+
+
+class TrucoEntrenamiento(Base):
+    """Una corrida de entrenamiento: algoritmo, hiperparámetros y su curva de aprendizaje."""
+
+    __tablename__ = "truco_entrenamientos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    algoritmo: Mapped[str] = mapped_column(String(20))
+    rival: Mapped[str] = mapped_column(String(40))
+    episodios: Mapped[int] = mapped_column(Integer)
+    alfa: Mapped[float]
+    gamma: Mapped[float]
+    epsilon: Mapped[float]
+    semilla: Mapped[int | None] = mapped_column(Integer)
+    curva: Mapped[list] = mapped_column(JSON, default=list)
+    estado: Mapped[str] = mapped_column(String(20), default="corriendo")  # corriendo | listo | cancelado | error
+    segundos: Mapped[float | None]
+    creado: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    agentes: Mapped[list["TrucoAgente"]] = relationship(
+        back_populates="entrenamiento", order_by="TrucoAgente.episodios", cascade="all, delete-orphan"
+    )
+
+
+class TrucoAgente(Base):
+    """Una foto de la tabla Q en un momento del entrenamiento: un rival al que se le puede jugar."""
+
+    __tablename__ = "truco_agentes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entrenamiento_id: Mapped[int] = mapped_column(ForeignKey("truco_entrenamientos.id", ondelete="CASCADE"), index=True)
+    episodios: Mapped[int] = mapped_column(Integer)
+    estados: Mapped[int] = mapped_column(Integer)
+    pares: Mapped[int] = mapped_column(Integer)
+    evaluacion: Mapped[dict] = mapped_column(JSON)
+    tabla: Mapped[dict] = mapped_column(JSON)  # {estado: {accion: [Q, N]}}
+    creado: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    entrenamiento: Mapped[TrucoEntrenamiento] = relationship(back_populates="agentes")

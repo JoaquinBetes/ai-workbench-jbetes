@@ -64,7 +64,7 @@ export function Carta({
       <button
         type="button"
         onClick={onJugar}
-        aria-label={`Jugar el ${descripcion}`}
+        aria-label={`${n} ${palo}: jugar esta carta`}
         className={`${clase} transition-[transform,border-color] duration-150 hover:-translate-y-1 hover:border-accent active:scale-[.97]`}
       >
         {cuerpo}

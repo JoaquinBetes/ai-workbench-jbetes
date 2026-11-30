@@ -261,8 +261,8 @@ export default function Variabilidad({ activa = true }: { activa?: boolean }) {
           </div>
           <CampoPrompt valor={prompt} onCambio={setPrompt} onCorrer={ejecutar} placeholder="Un prompt con respuesta corta funciona mejor para agrupar." />
           <p className="hint">
-            Dos respuestas cuentan como iguales si coinciden sin mayúsculas, puntuación ni espacios de más. Comparar por
-            significado llega en los capítulos 3 y 6.
+            Dos respuestas cuentan como iguales si coinciden sin mayúsculas, puntuación ni espacios de más: dos frases con el
+            mismo sentido y otras palabras cuentan como distintas.
           </p>
         </Seccion>
       </PanelConfig>

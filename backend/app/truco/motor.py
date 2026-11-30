@@ -17,7 +17,7 @@ Acciones (textos):
   "quiero" | "no_quiero"                       responder el canto pendiente
   "mazo"                                       irse al mazo
 
-Reglas (decisiones de la entrega T1):
+Reglas elegidas:
   - El envido se canta en la primera baza, antes de tirar la propia carta, y solo
     mientras no haya un truco querido. Respondiendo a un truco también se puede
     cantar envido ("el envido va primero"): se resuelve el envido y después se
