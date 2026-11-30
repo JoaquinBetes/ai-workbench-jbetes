@@ -90,7 +90,7 @@ export default function Segmentado<T extends string>({
   const mover = (delta: number) => {
     const habilitadas = opciones.filter((o) => !o.disabled);
     const i = habilitadas.findIndex((o) => o.valor === valor);
-    const otra = habilitadas[(i + delta + habilitadas.length) % habilitadas.length];
+    const otra = i < 0 ? habilitadas[0] : habilitadas[(i + delta + habilitadas.length) % habilitadas.length];
     onChange(otra.valor);
     botones.current.get(otra.valor)?.focus();
   };
@@ -123,7 +123,8 @@ export default function Segmentado<T extends string>({
           type="button"
           role="tab"
           aria-selected={o.valor === valor}
-          tabIndex={o.valor === valor ? 0 : -1}
+          // Si ninguna está elegida (la vista actual es de otro grupo), se entra por la primera.
+          tabIndex={o.valor === valor || (!opciones.some((x) => x.valor === valor) && o === opciones[0]) ? 0 : -1}
           disabled={o.disabled}
           data-tip={o.tip}
           className="seg__opt"

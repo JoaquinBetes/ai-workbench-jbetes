@@ -104,6 +104,38 @@
   color-scheme: dark;
 }
 
+/*
+  Sección de aprendizaje por refuerzo: el mismo mundo, en naranja flúor.
+  Se activa con data-seccion="refuerzo" en <html> (lo pone App al entrar en una
+  vista de RL) y vuelve al verde al salir. Cada token es el análogo del verde, medido
+  contra su --panel (#0d0805):
+    --ink       13,7:1 · Lc -82   texto de lectura
+    --ink-2     12,0:1 · Lc -74   texto secundario
+    --muted      9,9:1 · Lc -63   etiquetas y ayudas
+    --accent    10,3:1 · Lc -65   naranja flúor encendido (lo elegido, el botón principal)
+    --borde-campo 3,6:1           campos y controles
+  La duda deja de ser ámbar (se confundiría con el naranja): acá es cian. El error
+  pasa a un rojo rosado, lejos del naranja. Serie de gráficos validada con dataviz
+  (modo oscuro, contra --panel): naranja, azul, verde, violeta.
+*/
+:root[data-seccion="refuerzo"] {
+  --p-bg: #080503; --p-surface: #110b07; --p-ink: #ffcd98; --p-muted: #e8aa77;
+  --p-accent: #ffa64f; --p-accent-ink: #080503; --p-action: #ffa64f; --p-action-ink: #080503;
+  --p-inv-bg: #ffcd98; --p-inv-surface: #f9bd87; --p-inv-ink: #080503; --p-inv-muted: #5a3a20;
+
+  --ink-2: #f9bd87;
+  --panel: #0d0805;
+  --raised: #1a100a;
+  --sunken: #030201;
+  --borde-campo: #8f5c36;
+  --silk: #ebdfd5;
+  --pista: #6a3a1d;
+  --doubt: #7fd3e6;
+  --danger: #ff8aa6;
+  --s1: #d9782a; --s2: #3a93d0; --s3: #2aa961; --s4: #b569c9;
+  --dither: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffcd98' d='M0 0h1v1H0zM2 2h1v1H2zM2 0h1v1H2zM0 2h1v1H0z'/%3E%3C/svg%3E");
+}
+
 @theme inline {
   --color-bg: var(--bg);
   --color-panel: var(--panel);

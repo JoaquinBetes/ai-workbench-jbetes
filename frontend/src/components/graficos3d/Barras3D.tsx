@@ -1,7 +1,7 @@
 import { Edges } from "@react-three/drei";
 import { useState } from "react";
 import Lienzo3D, { Etiqueta } from "./Lienzo3D";
-import { TINTA } from "../../lib/tintas";
+import { useTintas } from "../../lib/tintas";
 
 export type SerieBarras = { etiqueta: string; color: string };
 
@@ -33,6 +33,7 @@ export default function Barras3D({
   extra?: React.ReactNode;
 }) {
   const [sobre, setSobre] = useState<[number, number] | null>(null);
+  const { tinta: TINTA } = useTintas(); // la paleta de la sección (verde o naranja)
   // Con pocas columnas o series, más aire entre barras (así no se tapan las etiquetas).
   const PASO_X = columnas.length <= 4 ? 1.9 : 1.3;
   const PASO_Z = series.length <= 3 ? 1.6 : 1.25;

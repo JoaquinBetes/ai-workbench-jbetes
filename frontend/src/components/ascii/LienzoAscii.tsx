@@ -257,6 +257,12 @@ export default function LienzoAscii({
       quieto = false; // en pausa, se vuelve a dibujar el cuadro con el tamaño nuevo
     });
     ro.observe(cv);
+    // Cambio de sección (verde ↔ naranja): se vuelven a leer las tintas y se rearma el atlas.
+    const mo = new MutationObserver(() => {
+      medir();
+      quieto = false;
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-seccion"] });
     const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
     io.observe(cv);
 
@@ -275,6 +281,7 @@ export default function LienzoAscii({
       vivo = false;
       cancelAnimationFrame(raf);
       ro.disconnect();
+      mo.disconnect();
       io.disconnect();
       window.removeEventListener("pointermove", mover);
       document.removeEventListener("pointerleave", salir);
