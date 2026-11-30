@@ -15,6 +15,7 @@ from alembic.config import Config
 from sqlalchemy import select, update
 
 from ..db import Sesion
+from ..truco.modelos import TrucoPartido
 from .modelos import Caso, Conjunto, Corrida
 
 log = logging.getLogger(__name__)
@@ -55,9 +56,11 @@ async def cargar_curados() -> int:
 
 
 async def cerrar_huerfanas() -> None:
-    """Corridas que quedaron "corriendo" porque el servidor se reinició a mitad de camino."""
+    """Corridas (y partidos de Truco) que quedaron abiertos porque el servidor se reinició a mitad de camino."""
     async with Sesion() as sesion:
         await sesion.execute(update(Corrida).where(Corrida.estado == "corriendo").values(estado="cancelada"))
+        # Los partidos de Truco en juego viven en memoria: si el servidor se reinició, se perdieron.
+        await sesion.execute(update(TrucoPartido).where(TrucoPartido.estado == "en_juego").values(estado="abandonado"))
         await sesion.commit()
 
 
