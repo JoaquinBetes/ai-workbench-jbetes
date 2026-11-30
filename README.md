@@ -49,6 +49,7 @@ ai-workbench-jbetes/
 │                               POST /api/truco/faroles    mapa de cantos y faroles
 │                               POST /api/truco/explotar   explotabilidad (SSE)
 │                               POST /api/truco/offpolicy  importance sampling (SSE)
+│                               POST /api/truco/torneo     torneo con Elo y Bradley-Terry (SSE)
 ├── frontend/
 │   ├── package.json
 │   ├── vite.config.ts          en desarrollo reenvía /api al backend
@@ -114,7 +115,7 @@ diferencia temporal) y se aplican a un problema propio: el Truco argentino.
 - [x] **T1 — El motor y la mesa:** reglas del truco escritas desde cero (sin Gym) con tests, mesa para jugar contra políticas fijas, manos guardadas en Postgres y predicción de V(s) por Monte Carlo
 - [x] **T2 — El agente aprende:** tablas Q entrenadas con control Monte Carlo, SARSA o Q-Learning, contra sí mismo o contra una política fija; curvas de aprendizaje, fotos del agente para jugarle y Q(s,a) de cada decisión en la mesa
 - [x] **T3 — Mentir:** políticas estocásticas (temperatura y azar), mapa de cantos y faroles, explotabilidad comparada y evaluación off-policy con importance sampling
-- [ ] **T4 — Contra el LLM:** `qwen3:8b` juega con salidas estructuradas; torneo con Elo
+- [x] **T4 — Contra el LLM:** un modelo de Ollama juega en la mesa con salidas estructuradas (y explica cada jugada); torneo todos contra todos con repartos duplicados, Elo y Bradley-Terry
 - [ ] **T5 — Red neuronal en la GPU:** partido completo a 30, con falta envido
 
 ## Interfaz
@@ -193,6 +194,8 @@ El entorno es un truco de dos jugadores, sin flor, a 15 o a 30, escrito desde ce
 | `politicas.py` | Toda política como distribución π(a\|s): greedy, softmax de temperatura `~t<τ>` y mezcla con el azar `~e<ε>` |
 | `faroles.py` | Con qué probabilidad canta y quiere una política según sus tantos o su mejor carta, y sus faroles |
 | `offpolicy.py` | V de π con manos jugadas por b: importance sampling ordinario y ponderado |
+| `llm.py` | Un LLM de Ollama como jugador: la mesa en palabras, la acción con un esquema JSON restringido a las permitidas |
+| `torneo.py` | Todos contra todos con repartos duplicados; Elo mano a mano, Bradley-Terry y puntos por mano |
 
 Reglas que se eligieron: el envido se canta en la primera baza antes de tirar y "va primero" si
 te cantan truco; envido, envido-envido, real envido y falta envido; subir el truco solo puede el
@@ -231,6 +234,18 @@ Una política se nombra `heuristico`, `aleatorio` o `agente:<id>`, con un modifi
   por mano es una cota de cuánto se la puede explotar.
 - **Off-policy:** b juega las manos y se estima V(π) pesando cada una con ρ = Π π/b; se compara
   el estimador ordinario con el ponderado y con V(π) jugando π.
+
+### Contra un LLM
+
+`llm:qwen3:8b` (o cualquier modelo de Ollama; `~p` para que razone) juega en la mesa y en el
+torneo. En cada decisión recibe las reglas y la mesa en palabras (sus cartas, las bazas, los
+cantos, el tanteador) y contesta con salida estructurada: el esquema restringe `accion` a las
+permitidas y le pide antes una `razon` corta, que se muestra en la mesa. Si el modelo no
+responde, esa jugada la hace el heurístico y se cuenta. No aprende entre manos.
+
+El torneo admite hasta cuatro participantes y un solo LLM (dos modelos no entran juntos en la
+VRAM), con hasta 100 repartos por cruce si hay un LLM. Cada reparto se juega dos veces cambiando
+de asiento. Se guarda en `truco_torneos`.
 
 ## Desarrollo (en el servidor, con VS Code Remote)
 
