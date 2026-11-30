@@ -20,7 +20,15 @@ Agentes que aprenden
   DELETE /truco/entrenamientos/{id}         borra un entrenamiento y sus agentes
   GET    /truco/agentes/{id}/aprendido      resúmenes de la tabla Q
 
-Una política se nombra "aleatorio", "heuristico" o "agente:<id>" (la tabla Q de ese agente, greedy).
+Faroles y explotabilidad
+  POST   /truco/faroles                     mapa de cantos de una política y sus faroles
+  POST   /truco/explotar                    respuesta óptima aprendida contra una política congelada (SSE)
+
+Off-policy
+  POST   /truco/offpolicy                   V de π con manos jugadas por b: importance sampling (SSE)
+
+Una política se nombra "aleatorio", "heuristico" o "agente:<id>" (greedy), con modificadores
+opcionales: "~t<τ>" softmax de temperatura τ (agentes) y "~e<ε>" mezcla con el azar.
 
 Los partidos en juego viven en memoria (un reinicio los corta); cada mano terminada
 se guarda en Postgres. Si la base no responde, se juega igual y se avisa.
@@ -58,10 +66,13 @@ from sqlalchemy.orm import selectinload
 
 from ..db import Sesion
 from ..truco import agente as ag
+from ..truco import faroles as fa
+from ..truco import offpolicy as op
+from ..truco import politicas as pl
 from ..truco.modelos import TrucoAgente, TrucoEntrenamiento, TrucoMano, TrucoPartido
 from ..truco.montecarlo import Estimacion, simular
 from ..truco.motor import Partido
-from ..truco.rivales import DESCRIPCIONES, POLITICAS, Politica
+from ..truco.rivales import DESCRIPCIONES, POLITICAS
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/truco", tags=["truco"])
@@ -88,19 +99,15 @@ async def _tabla(agente_id: int) -> ag.TablaQ:
     return _tablas[agente_id]
 
 
-def _id_agente(nombre: str) -> int | None:
-    if nombre.startswith("agente:") and nombre[7:].isdigit():
-        return int(nombre[7:])
-    return None
-
-
-async def _politica(nombre: str) -> Politica:
-    if nombre in POLITICAS:
-        return POLITICAS[nombre]
-    agente_id = _id_agente(nombre)
-    if agente_id is None:
-        raise HTTPException(status_code=422, detail=f"Política desconocida: {nombre}")
-    return ag.politica_de(await _tabla(agente_id))
+async def _politica(nombre: str) -> pl.Politica:
+    """Arma una política por su nombre: "heuristico", "agente:7", "agente:7~t0.5", "heuristico~e0.2"…"""
+    try:
+        pl.parsear(nombre)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    agente_id = pl.id_agente(nombre)
+    tabla = await _tabla(agente_id) if agente_id is not None else None
+    return pl.construir(nombre, tabla)
 
 
 def _nombre_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
@@ -125,7 +132,7 @@ def _agente_json(a: TrucoAgente, e: TrucoEntrenamiento) -> dict:
 class Mesa:
     """Un partido en juego: el motor, la política del rival y su fila en la base."""
 
-    def __init__(self, id_: int, rival: str, politica: Politica, a_puntos: int, semilla: int | None):
+    def __init__(self, id_: int, rival: str, politica: pl.Politica, a_puntos: int, semilla: int | None):
         self.id = id_
         self.rival = rival
         self.politica = politica
@@ -254,7 +261,9 @@ async def rivales():
 
 
 def _descripcion_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
-    contra = {"propio": "contra sí mismo", "heuristico": "contra el heurístico", "aleatorio": "contra el aleatorio"}.get(e.rival, e.rival)
+    contra = {"propio": "contra sí mismo", "heuristico": "contra el heurístico", "aleatorio": "contra el aleatorio"}.get(e.rival)
+    if contra is None:
+        contra = f"contra el agente {pl.id_agente(e.rival)}" if pl.id_agente(e.rival) else f"contra {e.rival}"
     return f"Tabla Q entrenada {contra}. Juega la acción de mayor Q; si nunca vio la situación, juega como el heurístico."
 
 
@@ -433,7 +442,7 @@ FOTOS = (1_000, 10_000, 100_000)  # además de la última
 
 class EntrenamientoEntrada(BaseModel):
     algoritmo: str = Field("q_learning", description="monte_carlo | sarsa | q_learning")
-    rival: str = Field("propio", description="propio (contra sí mismo) | heuristico | aleatorio")
+    rival: str = Field("propio", max_length=40, description="propio (contra sí mismo) o cualquier política: heuristico, agente:7, agente:7~t0.5…")
     episodios: int = Field(50_000, ge=1_000, le=500_000)
     alfa: float = Field(0.1, gt=0, le=1)
     gamma: float = Field(1.0, ge=0, le=1)
@@ -448,10 +457,10 @@ def _marcas(total: int) -> list[int]:
     return sorted(m for m in marcas | {total} if 0 < m <= total)
 
 
-def _entrenar_tramo(tabla: ag.TablaQ, cfg: ag.Config, n: int, rng: random.Random) -> float:
+def _entrenar_tramo(tabla: ag.TablaQ, cfg: ag.Config, n: int, rng: random.Random, rival=None) -> float:
     suma = 0
     for _ in range(n):
-        suma += ag.entrenar_mano(tabla, cfg, rng)
+        suma += ag.entrenar_mano(tabla, cfg, rng, rival)
     return suma / n
 
 
@@ -482,8 +491,7 @@ def _entrenamiento_json(e: TrucoEntrenamiento, agentes: list[TrucoAgente] | None
 async def entrenar(req: EntrenamientoEntrada):
     if req.algoritmo not in ag.ALGORITMOS:
         raise HTTPException(status_code=422, detail=f"Algoritmo desconocido: {req.algoritmo}")
-    if req.rival not in ("propio", *POLITICAS):
-        raise HTTPException(status_code=422, detail=f"Rival de entrenamiento desconocido: {req.rival}")
+    rival_politica = None if req.rival == "propio" else await _politica(req.rival)
     cfg = ag.Config(algoritmo=req.algoritmo, rival=req.rival, alfa=req.alfa, gamma=req.gamma, epsilon=req.epsilon)
 
     async def eventos() -> AsyncIterator[str]:
@@ -511,7 +519,7 @@ async def entrenar(req: EntrenamientoEntrada):
         try:
             hechos = 0
             for marca in _marcas(req.episodios):
-                media = await asyncio.to_thread(_entrenar_tramo, tabla, cfg, marca - hechos, rng)
+                media = await asyncio.to_thread(_entrenar_tramo, tabla, cfg, marca - hechos, rng, rival_politica)
                 hechos = marca
                 es_foto = marca in FOTOS or marca == req.episodios
                 ev = await asyncio.to_thread(_evaluar, tabla, EVAL_FINAL_N if marca == req.episodios else EVAL_N)
@@ -604,3 +612,102 @@ async def borrar_entrenamiento(id_: int):
 @router.get("/agentes/{id_}/aprendido")
 async def aprendido(id_: int):
     return ag.lo_aprendido(await _tabla(id_))
+
+
+# --- Faroles y explotabilidad ------------------------------------------------------
+
+
+class FarolesEntrada(BaseModel):
+    politica: str = Field(..., max_length=40)
+    rival: str = Field("heuristico", max_length=40)
+    manos: int = Field(5000, ge=500, le=50_000)
+    semilla: int | None = 7
+
+
+@router.post("/faroles")
+async def faroles(req: FarolesEntrada):
+    pol, rival = await _politica(req.politica), await _politica(req.rival)
+    return await asyncio.to_thread(fa.perfil, pol, rival, req.manos, random.Random(req.semilla))
+
+
+class ExplotarEntrada(BaseModel):
+    objetivo: str = Field(..., max_length=40)
+    episodios: int = Field(30_000, ge=1_000, le=300_000)
+    semilla: int | None = 13
+
+
+@router.post("/explotar")
+async def explotar(req: ExplotarEntrada):
+    """Un Q-Learning nuevo aprende contra la política congelada: lo que le saca es una cota
+    inferior de cuánto se la puede explotar (la respuesta óptima de verdad sacaría al menos eso)."""
+    objetivo = await _politica(req.objetivo)
+    cfg = ag.Config(algoritmo="q_learning", rival=req.objetivo, alfa=0.1, gamma=1.0, epsilon=0.1)
+
+    async def eventos() -> AsyncIterator[str]:
+        tabla = ag.TablaQ()
+        rng = random.Random(req.semilla)
+        t0 = time.perf_counter()
+        yield _sse({"type": "inicio", "episodios": req.episodios})
+        try:
+            hechos = 0
+            for marca in _marcas(req.episodios):
+                await asyncio.to_thread(_entrenar_tramo, tabla, cfg, marca - hechos, rng, objetivo)
+                hechos = marca
+                n_eval = EVAL_FINAL_N if marca == req.episodios else EVAL_N
+                ev = await asyncio.to_thread(ag.evaluar, ag.politica_de(tabla), objetivo, n_eval, SEMILLA_EVAL)
+                yield _sse({"type": "progreso", "punto": {**ev, "n": marca, "manos_eval": ev["n"], "segundos": time.perf_counter() - t0}})
+            yield _sse({"type": "fin", "segundos": time.perf_counter() - t0})
+        except Exception as e:  # pragma: no cover
+            yield _sse({"type": "error", "message": str(e)})
+
+    return StreamingResponse(eventos(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# --- Off-policy --------------------------------------------------------------------
+
+
+class OffPolicyEntrada(BaseModel):
+    objetivo: str = Field(..., max_length=40, description="π: la política que se quiere evaluar")
+    comportamiento: str = Field(..., max_length=40, description="b: la que juega las manos")
+    rival: str = Field("heuristico", max_length=40)
+    episodios: int = Field(20_000, ge=500, le=300_000)
+    referencia: int = Field(20_000, ge=0, le=100_000, description="manos de π jugando de verdad (0 = sin referencia)")
+    semilla: int | None = 21
+
+
+def _tramo_off(acc: op.Acumulado, b, pi, rival, n: int, rng: random.Random) -> None:
+    for _ in range(n):
+        g, rho = op.episodio(b, pi, rival, rng)
+        acc.agregar(g, rho)
+
+
+@router.post("/offpolicy")
+async def offpolicy(req: OffPolicyEntrada):
+    pi, b, rival = await _politica(req.objetivo), await _politica(req.comportamiento), await _politica(req.rival)
+
+    async def eventos() -> AsyncIterator[str]:
+        t0 = time.perf_counter()
+        yield _sse({"type": "inicio", "episodios": req.episodios})
+        try:
+            if req.referencia:
+                ref = await asyncio.to_thread(op.on_policy, pi, rival, req.referencia, random.Random((req.semilla or 0) + 1))
+                yield _sse({"type": "referencia", "referencia": ref})
+            acc = op.Acumulado()
+            rng = random.Random(req.semilla)
+            hechos = 0
+            marcas = sorted({min(req.episodios, round(10 ** (k / 8))) for k in range(16, 48)} | {req.episodios})
+            ultimo = 0.0
+            for marca in marcas:
+                if marca <= hechos:
+                    continue
+                await asyncio.to_thread(_tramo_off, acc, b, pi, rival, marca - hechos, rng)
+                hechos = marca
+                ahora = time.perf_counter()
+                if ahora - ultimo > 0.2 or marca == req.episodios:
+                    ultimo = ahora
+                    yield _sse({"type": "progreso", "punto": acc.punto()})
+            yield _sse({"type": "fin", "segundos": time.perf_counter() - t0})
+        except Exception as e:  # pragma: no cover
+            yield _sse({"type": "error", "message": str(e)})
+
+    return StreamingResponse(eventos(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
