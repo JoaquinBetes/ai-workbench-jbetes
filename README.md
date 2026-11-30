@@ -1,7 +1,8 @@
 # AI Workbench JBetes
 
 Plataforma web propia para experimentar con modelos de lenguaje locales, construida
-módulo a módulo mientras leo *AI Engineering* (Chip Huyen). Corre en mi servidor
+módulo a módulo mientras leo *AI Engineering* (Chip Huyen). Tiene además una sección aparte,
+en naranja, de aprendizaje por refuerzo: un agente que aprende a jugar al Truco. Corre en mi servidor
 casero con una RTX 3060 Ti y Ollama, y se accede desde cualquier lado por Tailscale.
 
 ## Stack
@@ -39,9 +40,11 @@ ai-workbench-jbetes/
 │           ├── structured.py   POST /api/structured/sample  salidas estructuradas (3 métodos)
 │           ├── chat.py         POST /api/chat/stream     chat con streaming y logprobs
 │           │                   POST /api/chat/continue   seguir una respuesta desde un prefijo (ramas)
-│           └── evaluacion.py   /api/eval/conjuntos        conjuntos de casos (CRUD)
+│           ├── evaluacion.py   /api/eval/conjuntos        conjuntos de casos (CRUD)
 │                               POST /api/eval/corridas    evaluar modelos contra un conjunto (SSE)
 │                               GET  /api/eval/mapa        embeddings proyectados a 3D
+│           └── truco.py        /api/truco/partidos        la mesa: jugar contra una política fija
+│                               POST /api/truco/montecarlo V(s) por Monte Carlo (SSE)
 ├── frontend/
 │   ├── package.json
 │   ├── vite.config.ts          en desarrollo reenvía /api al backend
@@ -99,6 +102,17 @@ ai-workbench-jbetes/
 - [ ] **Cap. 9 — Panel de inferencia:** TTFT, tokens/s, VRAM, pruebas de carga
 - [ ] **Cap. 10 — Gateway y observabilidad:** guardrails, caché, trazas, feedback
 
+### Aprendizaje por refuerzo (sección aparte, en naranja)
+
+Se toman los conceptos de la materia (MDP, Bellman, programación dinámica, Monte Carlo,
+diferencia temporal) y se aplican a un problema propio: el Truco argentino.
+
+- [x] **T1 — El motor y la mesa:** reglas del truco escritas desde cero (sin Gym) con tests, mesa para jugar contra políticas fijas, manos guardadas en Postgres y predicción de V(s) por Monte Carlo
+- [ ] **T2 — El agente aprende:** control Monte Carlo, SARSA y Q-Learning jugando contra sí mismo
+- [ ] **T3 — Mentir:** faroles, política estocástica, cuánto se puede explotar a un agente
+- [ ] **T4 — Contra el LLM:** `qwen3:8b` juega con salidas estructuradas; torneo con Elo
+- [ ] **T5 — Red neuronal en la GPU:** partido completo a 30, con falta envido
+
 ## Interfaz
 
 "Fósforo": una consola de los 90 en verde fósforo, con arte ASCII animado, montada sobre una
@@ -125,6 +139,7 @@ errores. Las reglas completas están en [DESIGN.md](DESIGN.md).
 |---|---|
 | `Ctrl` `K` | Paleta de comandos |
 | `Alt` `1` / `2` / `3` / `4` | Playground, Comparador, Evaluación, Chat (Chrome se reserva Ctrl + número) |
+| `Alt` `5` | Truco (sección de aprendizaje por refuerzo) |
 | `/` | Escribir en el prompt de la vista |
 | `←` `→` | Recorrer los tokens en el inspector |
 | `1` … `9` | Forzar esa alternativa del token elegido (crea una rama) |
@@ -158,6 +173,28 @@ ollama pull qwen3-embedding:0.6b
 ```
 
 Si no está bajado, la corrida termina igual, sin la columna semántica, y la vista avisa.
+
+## Truco (aprendizaje por refuerzo, T1)
+
+El entorno es un truco de dos jugadores, sin flor, a 15 o a 30, escrito desde cero en
+`backend/app/truco/`:
+
+| Archivo | Qué tiene |
+|---|---|
+| `cartas.py` | Mazo de 40, jerarquía del truco (ancho de espada = 14) y tantos de envido |
+| `motor.py` | Una `Mano` es un episodio: `actor()`, `legales(j)`, `aplicar(j, a)`, `observacion(j)`; `Partido` encadena manos |
+| `rivales.py` | Políticas fijas: aleatoria (π(a\|s) uniforme) y heurística (reglas a mano, determinista) |
+| `montecarlo.py` | Juega N manos y estima V(s) promediando el retorno G = puntos míos − del rival |
+
+Reglas que se eligieron: el envido se canta en la primera baza antes de tirar y "va primero" si
+te cantan truco; envido, envido-envido, real envido y falta envido; subir el truco solo puede el
+que tiene el quiero; irse al mazo en la primera sin envido cantado da 2 puntos; con pardas define
+la siguiente baza o, si todo es parda, el mano.
+
+La observación de cada jugador nunca incluye las cartas del rival (hasta que termina la mano):
+lo que ve el agente no es el estado completo. En la mesa, la columna derecha muestra justamente
+eso. Los partidos en juego viven en memoria; cada mano terminada se guarda en `truco_manos`
+(cartas, eventos y puntos), que es la experiencia para la entrega T2.
 
 ## Desarrollo (en el servidor, con VS Code Remote)
 

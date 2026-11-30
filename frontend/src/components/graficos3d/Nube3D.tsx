@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { BufferGeometry, Float32BufferAttribute } from "three";
 import Lienzo3D, { Etiqueta } from "./Lienzo3D";
-import { TINTA } from "../../lib/tintas";
+import { useTintas } from "../../lib/tintas";
 
 export type PuntoNube = {
   /** referencia (la respuesta correcta) o respuesta de un modelo */
@@ -34,6 +34,7 @@ const recortar = (t: string, n = 70) => (t.length > n ? `${t.slice(0, n - 1)}…
  * línea, más se parece lo que dijo el modelo a lo que había que decir.
  */
 export default function Nube3D({ puntos, titulo, alto = 360, extra }: { puntos: PuntoNube[]; titulo: string; alto?: number; extra?: React.ReactNode }) {
+  const { tinta: TINTA } = useTintas(); // la paleta de la sección (verde o naranja)
   const [sobre, setSobre] = useState<number | null>(null);
   const posicion = (p: PuntoNube): [number, number, number] => [p.x * ESCALA, p.y * ESCALA, p.z * ESCALA];
 

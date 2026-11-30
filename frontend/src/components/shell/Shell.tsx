@@ -1,4 +1,4 @@
-import { Columns3, Command, FlaskConical, MessageSquareText, Pause, Play, Search, Target } from "lucide-react";
+import { Columns3, Command, FlaskConical, MessageSquareText, Pause, Play, Search, Swords, Target } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useListaComandos, type Comando } from "../../lib/comandos";
 import { entero, num, segundos } from "../../lib/formato";
@@ -8,20 +8,30 @@ import { Teclas } from "../ui/Controles";
 import Segmentado from "../ui/Segmentado";
 import { movimiento, useMovimiento } from "../../lib/movimiento";
 
-export type IdVista = "playground" | "comparador" | "evaluacion" | "chat";
+export type IdVista = "playground" | "comparador" | "evaluacion" | "chat" | "truco";
 
-export const VISTAS: { id: IdVista; nombre: string; capitulo: string | null; tecla: string }[] = [
-  { id: "playground", nombre: "Playground", capitulo: "Cap. 2", tecla: "1" },
-  { id: "comparador", nombre: "Comparador", capitulo: "Cap. 2", tecla: "2" },
-  { id: "evaluacion", nombre: "Evaluación", capitulo: "Cap. 3", tecla: "3" },
-  { id: "chat", nombre: "Chat", capitulo: null, tecla: "4" },
+/**
+ * Dos secciones: el laboratorio de LLMs (AI Engineering, en verde) y el de
+ * aprendizaje por refuerzo (en naranja). Cada una es un grupo propio en la barra.
+ */
+export type Seccion = "llm" | "refuerzo";
+
+export const VISTAS: { id: IdVista; nombre: string; capitulo: string | null; tecla: string; seccion: Seccion }[] = [
+  { id: "playground", nombre: "Playground", capitulo: "Cap. 2", tecla: "1", seccion: "llm" },
+  { id: "comparador", nombre: "Comparador", capitulo: "Cap. 2", tecla: "2", seccion: "llm" },
+  { id: "evaluacion", nombre: "Evaluación", capitulo: "Cap. 3", tecla: "3", seccion: "llm" },
+  { id: "chat", nombre: "Chat", capitulo: null, tecla: "4", seccion: "llm" },
+  { id: "truco", nombre: "Truco", capitulo: "RL", tecla: "5", seccion: "refuerzo" },
 ];
+
+export const seccionDe = (v: IdVista): Seccion => VISTAS.find((x) => x.id === v)?.seccion ?? "llm";
 
 const ICONOS: Record<IdVista, typeof FlaskConical> = {
   playground: FlaskConical,
   comparador: Columns3,
   evaluacion: Target,
   chat: MessageSquareText,
+  truco: Swords,
 };
 
 /** Ícono de la marca: un chip visto desde arriba, con sus pines. */
@@ -46,12 +56,12 @@ function Chip() {
  * La marca: un chip y el nombre en letra de terminal. Mientras el modelo
  * genera, al lado gira un indicador de texto.
  */
-export function Marca({ vivo }: { vivo: boolean }) {
+export function Marca({ vivo, seccion = "llm" }: { vivo: boolean; seccion?: Seccion }) {
   return (
     <span className="flex items-center gap-2.5">
       <Chip />
       <span className="display text-[21px] leading-none text-ink">WORKBENCH</span>
-      <span className="dot text-[14px] leading-none text-muted max-sm:hidden">lab.llm</span>
+      <span className="dot text-[14px] leading-none text-muted max-sm:hidden">{seccion === "refuerzo" ? "lab.rl" : "lab.llm"}</span>
       {vivo && <Giro className="text-accent" />}
     </span>
   );
@@ -72,31 +82,42 @@ export function BarraSuperior({
 
   return (
     <header className="enter relative z-20 flex h-[var(--bar-top)] items-center gap-5 border-b border-line bg-[var(--bg)] px-4 max-lg:gap-3 max-sm:h-auto max-sm:flex-wrap max-sm:py-2" style={{ ["--delay" as string]: "0ms" }}>
-      <Marca vivo={t.activas.length > 0} />
+      <Marca vivo={t.activas.length > 0} seccion={seccionDe(vista)} />
 
       <span className="h-5 w-px bg-line-2 max-sm:hidden" aria-hidden />
 
-      <Segmentado
-        etiqueta="Vistas"
-        valor={vista}
-        onChange={onVista}
-        opciones={VISTAS.map((v) => {
-          const Icono = ICONOS[v.id];
-          return {
-            valor: v.id,
-            // En el teléfono, solo la vista actual muestra su nombre (las otras, el ícono).
-            etiqueta: <span className={v.id === vista ? undefined : "max-sm:sr-only"}>{v.nombre}</span>,
-            icono: <Icono aria-hidden />,
-            tip: `Alt ${v.tecla}`,
-          };
-        })}
-      />
+      {(["llm", "refuerzo"] as const).map((seccion, i) => (
+        <div key={seccion} className="flex items-center gap-3 max-lg:gap-2">
+          {i > 0 && (
+            // La sección de refuerzo es aparte: separador y su propio rótulo.
+            <span className="flex items-center gap-2" aria-hidden>
+              <span className="h-5 w-px bg-line-2" />
+              <span className="dot text-[12px] leading-none text-muted max-md:hidden">RL</span>
+            </span>
+          )}
+          <Segmentado
+            etiqueta={seccion === "llm" ? "Vistas del laboratorio de LLMs" : "Vistas de aprendizaje por refuerzo"}
+            valor={vista}
+            onChange={onVista}
+            opciones={VISTAS.filter((v) => v.seccion === seccion).map((v) => {
+              const Icono = ICONOS[v.id];
+              return {
+                valor: v.id,
+                // En el teléfono, solo la vista actual muestra su nombre (las otras, el ícono).
+                etiqueta: <span className={v.id === vista ? undefined : "max-sm:sr-only"}>{v.nombre}</span>,
+                icono: <Icono aria-hidden />,
+                tip: `Alt ${v.tecla}`,
+              };
+            })}
+          />
+        </div>
+      ))}
 
       <div className="ml-auto flex items-center gap-3 max-sm:gap-2">
         <button
           type="button"
           onClick={onPaleta}
-          aria-label="Abrir la paleta de comandos"
+          aria-label="Buscar o ejecutar: abrir la paleta de comandos"
           className="field flex h-[34px] w-72 items-center gap-2 whitespace-nowrap text-left text-muted transition-colors hover:border-[var(--ink-3)] max-lg:w-auto"
         >
           <Search className="h-3.5 w-3.5" aria-hidden />
@@ -297,8 +318,20 @@ const ATAJOS: { grupo: string; filas: [string[], string][] }[] = [
       [["Alt", "2"], "Ir al Comparador"],
       [["Alt", "3"], "Ir a Evaluación"],
       [["Alt", "4"], "Ir al Chat"],
+      [["Alt", "5"], "Ir al Truco (aprendizaje por refuerzo)"],
       [["/"], "Escribir en el prompt de la vista"],
       [["?"], "Ver esta lista"],
+    ],
+  },
+  {
+    grupo: "Mesa de Truco",
+    filas: [
+      [["1", "2", "3"], "Tirar esa carta"],
+      [["Q"], "Quiero"],
+      [["N"], "No quiero"],
+      [["E"], "Envido"],
+      [["T"], "Truco, retruco o vale cuatro"],
+      [["R"], "Repartir la mano siguiente"],
     ],
   },
   {

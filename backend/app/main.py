@@ -16,7 +16,7 @@ from sqlalchemy import text
 from .config import settings
 from .db import motor
 from .eval.arranque import preparar_base
-from .routers import chat, evaluacion, models, structured
+from .routers import chat, evaluacion, models, structured, truco
 
 
 @asynccontextmanager
@@ -34,6 +34,7 @@ app.include_router(models.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(structured.router, prefix="/api")
 app.include_router(evaluacion.router, prefix="/api")
+app.include_router(truco.router, prefix="/api")
 
 
 @app.get("/api/health", tags=["sistema"])

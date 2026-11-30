@@ -3,7 +3,7 @@ import type { ThreeEvent } from "@react-three/fiber";
 import { useMemo, useState } from "react";
 import { BufferAttribute, Color, DoubleSide, Shape, ShapeGeometry } from "three";
 import Lienzo3D, { Etiqueta } from "./Lienzo3D";
-import { TINTA } from "../../lib/tintas";
+import { useTintas, type Tintas } from "../../lib/tintas";
 
 export type FilaCordillera = {
   /** texto corto para el tooltip */
@@ -20,6 +20,7 @@ const ANCHO = 8; // ancho del eje x en unidades de escena
 const ALTO = 2.4; // altura máxima
 
 function Cresta({
+  TINTA,
   fila,
   z,
   activa,
@@ -29,6 +30,7 @@ function Cresta({
   onSalir,
   onClick,
 }: {
+  TINTA: Tintas;
   fila: FilaCordillera;
   z: number;
   activa: boolean;
@@ -113,6 +115,8 @@ export default function Cordillera3D({
   extra?: React.ReactNode;
 }) {
   const [sobre, setSobre] = useState<number | null>(null);
+  // Se lee afuera del lienzo y se pasa a cada cresta: adentro corre otro árbol de React.
+  const { tinta: TINTA } = useTintas();
   const n = filas.length;
   const fondo = Math.min(9, Math.max(3, n * 0.16));
   const dz = n > 1 ? fondo / (n - 1) : 0;
@@ -141,6 +145,7 @@ export default function Cordillera3D({
           {filas.map((f, i) => (
             <Cresta
               key={i}
+              TINTA={TINTA}
               fila={f}
               z={n > 1 ? z0 + i * dz : 0}
               activa={i === seleccion}
