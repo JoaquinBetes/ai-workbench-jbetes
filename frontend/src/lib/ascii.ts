@@ -725,3 +725,57 @@ export const escenaReparto: Escena = ({ t, cols, rows, poner }) => {
     for (let i = 0; i < msg.length; i++) poner(x0 + i, yMazo + 1, msg[i], 0.95, "accent");
   }
 };
+
+/**
+ * Una red neuronal chica: capas de nodos, conexiones tenues y señales que la cruzan de
+ * la entrada a la salida. La salida que más se enciende es la acción que elige.
+ */
+export const escenaRed: Escena = ({ t, cols, rows, poner }) => {
+  const capas = [6, 8, 8, 4];
+  const x0 = Math.max(2, Math.floor(cols * 0.14)), x1 = cols - x0 - 1;
+  const xs = capas.map((_, i) => Math.round(x0 + ((x1 - x0) * i) / (capas.length - 1)));
+  const ys = capas.map((n) => Array.from({ length: n }, (_, k) => Math.round(1 + ((rows - 3) * (k + 0.5)) / n)));
+  const azar = (a: number) => {
+    const v = Math.sin(a * 127.1 + 311.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  // conexiones tenues (una muestra fija, para no llenar todo)
+  for (let l = 0; l < capas.length - 1; l++)
+    for (let i = 0; i < capas[l]; i++)
+      for (let j = 0; j < capas[l + 1]; j++) {
+        if (azar(l * 97 + i * 13 + j) > 0.32) continue;
+        const ax = xs[l], ay = ys[l][i], bx = xs[l + 1], by = ys[l + 1][j];
+        for (let x = ax + 2; x < bx - 1; x += 3) {
+          const u = (x - ax) / (bx - ax);
+          poner(x, Math.round(ay + (by - ay) * u), "·", 0.28, "muted");
+        }
+      }
+  // señales: cada una cruza una capa y la siguiente arranca donde llegó
+  const ciclo = 3.2;
+  const vuelta = Math.floor(t / ciclo);
+  const fase = (t % ciclo) / ciclo;
+  const encendidas = capas.map(() => new Set<number>());
+  for (let s = 0; s < 7; s++) {
+    let nodo = Math.floor(azar(vuelta * 31 + s) * capas[0]);
+    encendidas[0].add(nodo);
+    for (let l = 0; l < capas.length - 1; l++) {
+      const sig = Math.floor(azar(vuelta * 31 + s * 7 + l * 3 + 1) * capas[l + 1]);
+      const u = fase * (capas.length - 1) - l;
+      if (u >= 0 && u <= 1) {
+        const x = Math.round(xs[l] + (xs[l + 1] - xs[l]) * u);
+        const y = Math.round(ys[l][nodo] + (ys[l + 1][sig] - ys[l][nodo]) * u);
+        poner(x, y, "•", 1, "accent");
+      }
+      if (u > 1) encendidas[l + 1].add(sig);
+      nodo = sig;
+    }
+  }
+  const salida = Math.floor(azar(vuelta * 5 + 2) * capas[capas.length - 1]);
+  capas.forEach((n, l) => {
+    for (let k = 0; k < n; k++) {
+      const final = l === capas.length - 1 && k === salida && fase > 0.92;
+      const on = encendidas[l].has(k);
+      poner(xs[l], ys[l][k], final ? "◉" : on ? "●" : "○", final ? 1 : on ? 0.85 : 0.5, final || on ? "accent" : "ink");
+    }
+  });
+};

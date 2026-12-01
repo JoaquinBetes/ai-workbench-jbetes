@@ -10,6 +10,7 @@ import Mesa from "./Mesa";
 import Faroles from "./Faroles";
 import MonteCarlo from "./MonteCarlo";
 import OffPolicy from "./OffPolicy";
+import RedNeuronal from "./RedNeuronal";
 import Torneo from "./Torneo";
 
 type Pestana = "mesa" | "entrenar" | "faroles" | "evaluar" | "torneo" | "historial";
@@ -30,6 +31,7 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
   const [rivales, setRivales] = useState<Rival[]>(RESERVA);
   const [rival, setRival] = useState("heuristico");
   const [evaluar, setEvaluar] = useState<"on" | "off">("on");
+  const [aprende, setAprende] = useState<"tabla" | "red">("tabla");
 
   const ir = (p: Pestana) => {
     setPestana(p);
@@ -54,7 +56,7 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
       <EncabezadoVista
         capitulo="RL"
         titulo="Truco"
-        descripcion="Un truco escrito desde cero como entorno: jugá, entrená agentes con tablas Q, mirá cómo mienten, evaluá políticas y enfrentalas con un LLM."
+        descripcion="Un truco escrito desde cero como entorno: jugá, entrená agentes con tablas Q o redes neuronales, mirá cómo mienten, evaluá políticas y enfrentalas con un LLM."
         acciones={
           <Segmentado
             etiqueta="Sección del truco"
@@ -75,16 +77,41 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
         <Mesa activa={activa && pestana === "mesa"} rivales={rivales} rival={rival} onRival={setRival} modelos={modelos} />
       </div>
       {visitadas.has("entrenar") && (
-        <div hidden={pestana !== "entrenar"} className="flex min-h-0 flex-1 flex-col">
-          <Entrenar
-            activa={activa && pestana === "entrenar"}
-            rivales={rivales}
-            onAgentes={recargarRivales}
-            onJugarContra={(p) => {
-              setRival(p);
-              ir("mesa");
-            }}
-          />
+        <div hidden={pestana !== "entrenar"} className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="self-start">
+            <Segmentado
+              etiqueta="Qué aprende"
+              valor={aprende}
+              onChange={setAprende}
+              sm
+              opciones={[
+                { valor: "tabla", etiqueta: "Tabla Q" },
+                { valor: "red", etiqueta: "Red neuronal" },
+              ]}
+            />
+          </div>
+          <div hidden={aprende !== "tabla"} className="flex min-h-0 flex-1 flex-col">
+            <Entrenar
+              activa={activa && pestana === "entrenar" && aprende === "tabla"}
+              rivales={rivales}
+              onAgentes={recargarRivales}
+              onJugarContra={(p) => {
+                setRival(p);
+                ir("mesa");
+              }}
+            />
+          </div>
+          <div hidden={aprende !== "red"} className="flex min-h-0 flex-1 flex-col">
+            <RedNeuronal
+              activa={activa && pestana === "entrenar" && aprende === "red"}
+              rivales={rivales}
+              onAgentes={recargarRivales}
+              onJugarContra={(p) => {
+                setRival(p);
+                ir("mesa");
+              }}
+            />
+          </div>
         </div>
       )}
       {visitadas.has("faroles") && (
