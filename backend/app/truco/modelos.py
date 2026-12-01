@@ -7,7 +7,7 @@ aprender el agente.
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, LargeBinary, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..db import Base
@@ -51,11 +51,17 @@ class TrucoMano(Base):
 
 
 class TrucoEntrenamiento(Base):
-    """Una corrida de entrenamiento: algoritmo, hiperparámetros y su curva de aprendizaje."""
+    """Una corrida de entrenamiento: algoritmo, hiperparámetros y su curva de aprendizaje.
+
+    `tipo` = "tabla" (Q tabular) o "red" (Q con una red neuronal; para la red, `alfa` es la
+    tasa de aprendizaje de Adam, `epsilon` el ε final y `config` el resto).
+    """
 
     __tablename__ = "truco_entrenamientos"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(10), default="tabla", server_default="tabla")
+    config: Mapped[dict | None] = mapped_column(JSON)
     algoritmo: Mapped[str] = mapped_column(String(20))
     rival: Mapped[str] = mapped_column(String(40))
     episodios: Mapped[int] = mapped_column(Integer)
@@ -74,7 +80,8 @@ class TrucoEntrenamiento(Base):
 
 
 class TrucoAgente(Base):
-    """Una foto de la tabla Q en un momento del entrenamiento: un rival al que se le puede jugar."""
+    """Una foto de la tabla Q (o de los pesos de la red) en un momento del entrenamiento:
+    un rival al que se le puede jugar."""
 
     __tablename__ = "truco_agentes"
 
@@ -84,7 +91,9 @@ class TrucoAgente(Base):
     estados: Mapped[int] = mapped_column(Integer)
     pares: Mapped[int] = mapped_column(Integer)
     evaluacion: Mapped[dict] = mapped_column(JSON)
-    tabla: Mapped[dict] = mapped_column(JSON)  # {estado: {accion: [Q, N]}}
+    tabla: Mapped[dict] = mapped_column(JSON)  # {estado: {accion: [Q, N]}} (vacía si es una red)
+    pesos: Mapped[bytes | None] = mapped_column(LargeBinary)  # npz con los pesos de la red
+    parametros: Mapped[int | None] = mapped_column(Integer)
     creado: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     entrenamiento: Mapped[TrucoEntrenamiento] = relationship(back_populates="agentes")

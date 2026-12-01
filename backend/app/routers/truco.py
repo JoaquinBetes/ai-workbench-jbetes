@@ -18,7 +18,12 @@ Agentes que aprenden
   POST   /truco/entrenar                    entrena una tabla Q (SSE); guarda fotos en el camino
   GET    /truco/entrenamientos              entrenamientos con su curva y sus agentes
   DELETE /truco/entrenamientos/{id}         borra un entrenamiento y sus agentes
-  GET    /truco/agentes/{id}/aprendido      resúmenes de la tabla Q
+  GET    /truco/agentes/{id}/aprendido      resúmenes de la tabla Q (o de la red)
+
+Red neuronal (Q aproximada; entrena en la GPU si hay)
+  GET    /truco/red/dispositivo             dónde entrena: GPU o CPU
+  POST   /truco/red/entrenar                entrena una red (SSE); guarda el agente al final
+  GET    /truco/agentes/{id}/tanteador      V(s) y la decisión ante una falta envido según el tanteador
 
 Faroles y explotabilidad
   POST   /truco/faroles                     mapa de cantos de una política y sus faroles
@@ -77,6 +82,7 @@ from ..truco import faroles as fa
 from ..truco import llm as lm
 from ..truco import offpolicy as op
 from ..truco import politicas as pl
+from ..truco import red as rd
 from ..truco import torneo as tor
 from ..truco.modelos import (
     TrucoAgente,
@@ -98,19 +104,24 @@ MAX_EN_MEMORIA = 50
 
 # --- Políticas: las fijas y las de los agentes guardados ----------------------------
 
-_tablas: dict[int, ag.TablaQ] = {}  # cache de tablas Q ya leídas de la base
+_tablas: dict[int, ag.TablaQ | rd.RedQ] = {}  # cache de tablas Q y redes ya leídas de la base
+_analisis: dict[tuple[str, int], dict] = {}  # lo aprendido y el tanteador de cada red (tardan)
 
 
-async def _tabla(agente_id: int) -> ag.TablaQ:
+async def _valores(agente_id: int) -> ag.TablaQ | rd.RedQ:
+    """La tabla Q o la red de un agente guardado."""
     if agente_id not in _tablas:
         try:
             async with Sesion() as sesion:
-                fila = await sesion.get(TrucoAgente, agente_id)
+                fila = await sesion.get(TrucoAgente, agente_id, options=[selectinload(TrucoAgente.entrenamiento)])
         except Exception as e:
             raise HTTPException(status_code=503, detail=f"La base de datos no responde: {e}") from None
         if fila is None:
             raise HTTPException(status_code=404, detail="Ese agente no existe.")
-        _tablas[agente_id] = ag.TablaQ.de_json(fila.tabla)
+        if fila.pesos:
+            _tablas[agente_id] = rd.RedQ.de_bytes(fila.pesos, info=dict(fila.entrenamiento.config or {}))
+        else:
+            _tablas[agente_id] = ag.TablaQ.de_json(fila.tabla)
     return _tablas[agente_id]
 
 
@@ -123,7 +134,7 @@ async def _politica(nombre: str) -> pl.Politica:
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
     agente_id = pl.id_agente(nombre)
-    tabla = await _tabla(agente_id) if agente_id is not None else None
+    tabla = await _valores(agente_id) if agente_id is not None else None
     return pl.construir(nombre, tabla)
 
 
@@ -136,7 +147,11 @@ def _jugador_llm(nombre: str, ollama: AsyncClient) -> lm.JugadorLLM:
 
 
 def _nombre_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
-    return f"{ag.NOMBRE_ALGORITMO.get(e.algoritmo, e.algoritmo)} #{e.id} · {a.episodios:,} manos".replace(",", ".")
+    algoritmo = ag.NOMBRE_ALGORITMO.get(e.algoritmo, e.algoritmo)
+    if e.tipo == "red":
+        unidad = "partidos" if (e.config or {}).get("objetivo") == "partido" else "manos"
+        return f"Red {algoritmo} #{e.id} · {a.episodios:,} {unidad}".replace(",", ".")
+    return f"{algoritmo} #{e.id} · {a.episodios:,} manos".replace(",", ".")
 
 
 def _agente_json(a: TrucoAgente, e: TrucoEntrenamiento) -> dict:
@@ -151,6 +166,9 @@ def _agente_json(a: TrucoAgente, e: TrucoEntrenamiento) -> dict:
         "estados": a.estados,
         "pares": a.pares,
         "evaluacion": a.evaluacion,
+        "tipo": e.tipo,
+        "parametros": a.parametros,
+        "config": e.config,
     }
 
 
@@ -300,6 +318,10 @@ def _descripcion_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
     contra = {"propio": "contra sí mismo", "heuristico": "contra el heurístico", "aleatorio": "contra el aleatorio"}.get(e.rival)
     if contra is None:
         contra = f"contra el agente {pl.id_agente(e.rival)}" if pl.id_agente(e.rival) else f"contra {e.rival}"
+    if e.tipo == "red":
+        c = e.config or {}
+        para = f"ganar partidos a {c.get('a_puntos', 15)}" if c.get("objetivo") == "partido" else "sumar puntos en cada mano"
+        return f"Red neuronal entrenada {contra} para {para}. Juega la acción de mayor Q; siempre tiene una opinión, también en situaciones que nunca vio."
     return f"Tabla Q entrenada {contra}. Juega la acción de mayor Q; si nunca vio la situación, juega como el heurístico."
 
 
@@ -366,7 +388,9 @@ async def consejo(id_: int, agente: int):
     mano = mesa.partido.mano_actual
     if mano is None or mano.terminada or mano.actor() != YO:
         return {"estado": None, "descripcion": [], "opciones": [], "elige": None, "conocido": False}
-    return ag.consejo(await _tabla(agente), mano.observacion(YO, con_eventos=False))
+    valores = await _valores(agente)
+    obs = mano.observacion(YO, con_eventos=False)
+    return rd.consejo(valores, obs) if isinstance(valores, rd.RedQ) else ag.consejo(valores, obs)
 
 
 @router.get("/historial")
@@ -508,6 +532,8 @@ def _evaluar(tabla: ag.TablaQ, n: int) -> dict:
 def _entrenamiento_json(e: TrucoEntrenamiento, agentes: list[TrucoAgente] | None = None) -> dict:
     return {
         "id": e.id,
+        "tipo": e.tipo,
+        "config": e.config,
         "algoritmo": e.algoritmo,
         "rival": e.rival,
         "episodios": e.episodios,
@@ -620,12 +646,16 @@ async def entrenar(req: EntrenamientoEntrada):
 
 
 @router.get("/entrenamientos")
-async def entrenamientos():
+async def entrenamientos(tipo: str = "tabla"):
     try:
         async with Sesion() as sesion:
             filas = (
                 await sesion.scalars(
-                    select(TrucoEntrenamiento).options(selectinload(TrucoEntrenamiento.agentes)).order_by(TrucoEntrenamiento.id.desc()).limit(50)
+                    select(TrucoEntrenamiento)
+                    .where(TrucoEntrenamiento.tipo == tipo)
+                    .options(selectinload(TrucoEntrenamiento.agentes))
+                    .order_by(TrucoEntrenamiento.id.desc())
+                    .limit(50)
                 )
             ).all()
     except Exception as e:
@@ -641,13 +671,199 @@ async def borrar_entrenamiento(id_: int):
             raise HTTPException(status_code=404, detail="Ese entrenamiento no existe.")
         for a in e.agentes:
             _tablas.pop(a.id, None)
+            _analisis.pop(("aprendido", a.id), None)
+            _analisis.pop(("tanteador", a.id), None)
         await sesion.delete(e)
         await sesion.commit()
 
 
 @router.get("/agentes/{id_}/aprendido")
 async def aprendido(id_: int):
-    return ag.lo_aprendido(await _tabla(id_))
+    valores = await _valores(id_)
+    if isinstance(valores, ag.TablaQ):
+        return ag.lo_aprendido(valores)
+    if ("aprendido", id_) not in _analisis:
+        _analisis[("aprendido", id_)] = await asyncio.to_thread(rd.lo_aprendido, valores)
+    return _analisis[("aprendido", id_)]
+
+
+@router.get("/agentes/{id_}/tanteador")
+async def tanteador(id_: int):
+    valores = await _valores(id_)
+    if not isinstance(valores, rd.RedQ):
+        raise HTTPException(status_code=422, detail="La tabla Q no ve el tanteador entero: esto es solo para redes.")
+    if ("tanteador", id_) not in _analisis:
+        _analisis[("tanteador", id_)] = await asyncio.to_thread(rd.tanteador, valores, 30)
+    return _analisis[("tanteador", id_)]
+
+
+# --- Red neuronal ----------------------------------------------------------------
+
+CAPAS = {"chica": (128, 128), "mediana": (256, 256), "grande": (512, 512, 256)}
+PUNTOS_RED = 20  # puntos de evaluación en la curva
+EVAL_PARTIDOS_N = 100
+EVAL_PARTIDOS_FINAL_N = 400
+
+
+@router.get("/red/dispositivo")
+async def red_dispositivo():
+    """Dónde entrenaría una red ahora: la GPU si torch la ve, si no la CPU."""
+    try:
+        from ..truco.entrenar_red import dispositivo
+    except ImportError:
+        return {"tipo": None, "nombre": "Falta instalar torch", "memoria_gb": None}
+    return await asyncio.to_thread(dispositivo)
+
+
+class RedEntrada(BaseModel):
+    algoritmo: str = Field("q_learning", description="monte_carlo | q_learning")
+    objetivo: str = Field("puntos", description="puntos (cada mano) | partido (ganar el partido)")
+    a_puntos: int = Field(15, description="15 o 30")
+    forma: bool = Field(True, description="con objetivo partido: recompensa intermedia basada en un potencial")
+    rival: str = Field("propio", max_length=40, description="propio o cualquier política: heuristico, agente:7…")
+    episodios: int = Field(50_000, ge=500, le=1_000_000, description="manos (objetivo puntos) o partidos (objetivo partido)")
+    capas: str = Field("mediana", description="chica | mediana | grande")
+    lr: float = Field(5e-4, gt=0, le=0.01)
+    epsilon: float = Field(0.05, ge=0, le=1, description="ε al final (arranca en 0,3 y baja)")
+    semilla: int | None = 42
+
+
+def _evaluar_red(red: rd.RedQ, objetivo: str, a_puntos: int, final: bool) -> dict:
+    pol = rd.politica_red(red)
+    n = EVAL_FINAL_N if final else EVAL_N
+    ev = {rival: ag.evaluar(pol, rival, n, SEMILLA_EVAL) for rival in ("heuristico", "aleatorio")}
+    if objetivo == "partido":
+        ev["partidos"] = rd.evaluar_partidos(pol, "heuristico", EVAL_PARTIDOS_FINAL_N if final else EVAL_PARTIDOS_N, a_puntos, SEMILLA_EVAL)
+    return ev
+
+
+@router.post("/red/entrenar")
+async def entrenar_red(req: RedEntrada):
+    try:
+        from ..truco import entrenar_red as er
+    except ImportError:
+        raise HTTPException(status_code=503, detail="Para entrenar una red hace falta torch, y no está instalado.") from None
+    if req.algoritmo not in er.ALGORITMOS:
+        raise HTTPException(status_code=422, detail=f"Algoritmo desconocido: {req.algoritmo}")
+    if req.objetivo not in er.OBJETIVOS:
+        raise HTTPException(status_code=422, detail=f"Objetivo desconocido: {req.objetivo}")
+    if req.a_puntos not in (15, 30):
+        raise HTTPException(status_code=422, detail="El partido es a 15 o a 30.")
+    if req.capas not in CAPAS:
+        raise HTTPException(status_code=422, detail=f"Tamaño desconocido: {req.capas}")
+    if req.objetivo == "partido" and req.episodios > 100_000:
+        raise HTTPException(status_code=422, detail="Hasta 100.000 partidos.")
+    rival_politica = None if req.rival in ("propio", *POLITICAS) else await _politica(req.rival)
+    cfg = er.ConfigRed(
+        algoritmo=req.algoritmo, objetivo=req.objetivo, a_puntos=req.a_puntos, forma=req.forma, rival=req.rival,
+        capas=CAPAS[req.capas], lr=req.lr, epsilon_final=req.epsilon,
+    )
+    config = {
+        "objetivo": req.objetivo, "a_puntos": req.a_puntos, "forma": req.objetivo == "partido" and req.forma, "capas": req.capas, "neuronas": list(cfg.capas),
+        "paralelos": cfg.paralelos, "lote": cfg.lote, "memoria": cfg.memoria, "epsilon_inicial": cfg.epsilon_inicial,
+        "sincronizar": cfg.sincronizar,
+    }
+
+    async def eventos() -> AsyncIterator[str]:
+        t0 = time.perf_counter()
+        try:
+            ent = await asyncio.to_thread(er.Entrenador, cfg, req.semilla, rival_politica)
+        except Exception as e:
+            yield _sse({"type": "error", "message": f"No se pudo armar la red: {e}"})
+            return
+        disp = await asyncio.to_thread(er.dispositivo)
+        config["dispositivo"] = disp
+        red0 = ent.red_numpy()
+        config["parametros"] = red0.parametros
+        curva: list[dict] = []
+        entrenamiento_id: int | None = None
+        try:
+            async with Sesion() as sesion:
+                fila = TrucoEntrenamiento(
+                    tipo="red", config=config, algoritmo=req.algoritmo, rival=req.rival, episodios=req.episodios,
+                    alfa=req.lr, gamma=cfg.gamma, epsilon=req.epsilon, semilla=req.semilla, curva=[],
+                )
+                sesion.add(fila)
+                await sesion.commit()
+                entrenamiento_id = fila.id
+        except Exception as e:
+            log.warning("No se pudo guardar el entrenamiento de la red: %s", e)
+        yield _sse({"type": "inicio", "entrenamiento_id": entrenamiento_id, "episodios": req.episodios, "dispositivo": disp, "parametros": red0.parametros})
+        if entrenamiento_id is None:
+            yield _sse({"type": "aviso", "message": "La base de datos no responde: la red se entrena igual, pero no se va a guardar."})
+
+        estado_final = "error"
+        red = red0
+        ev: dict = {}
+        try:
+            marcas = sorted({max(1, round(req.episodios * k / PUNTOS_RED)) for k in range(1, PUNTOS_RED + 1)})
+            hechos = 0
+            juego = aprender = 0.0
+            for marca in marcas:
+                info = await asyncio.to_thread(ent.entrenar, marca - hechos, req.episodios)
+                hechos = marca
+                juego += info["segundos_juego"]
+                aprender += info["segundos_red"]
+                red = ent.red_numpy()
+                final = marca == marcas[-1]
+                ev = await asyncio.to_thread(_evaluar_red, red, req.objetivo, req.a_puntos, final)
+                punto = {
+                    "n": marca,
+                    "heuristico": ev["heuristico"],
+                    "aleatorio": ev["aleatorio"],
+                    "partidos": ev.get("partidos"),
+                    "perdida": info["perdida"],
+                    "epsilon": info["epsilon"],
+                    "manos": ent.manos,
+                    "decisiones": ent.decisiones,
+                    "pasos": ent.pasos,
+                    "segundos": time.perf_counter() - t0,
+                    "segundos_juego": juego,
+                    "segundos_red": aprender,
+                    "memoria_gpu_mb": ent.memoria_gpu_mb(),
+                }
+                curva.append(punto)
+                yield _sse({"type": "progreso", "punto": punto})
+            estado_final = "listo"
+        except asyncio.CancelledError:
+            estado_final = "cancelado"
+            raise
+        except Exception as e:
+            log.exception("Falló el entrenamiento de la red")
+            yield _sse({"type": "error", "message": str(e)})
+        finally:
+            if entrenamiento_id is not None:
+                try:
+                    async with Sesion() as sesion:
+                        e = await sesion.get(TrucoEntrenamiento, entrenamiento_id)
+                        if e:
+                            e.curva, e.estado, e.segundos = list(curva), estado_final, time.perf_counter() - t0
+                            if estado_final == "listo":
+                                a = TrucoAgente(
+                                    entrenamiento_id=entrenamiento_id, episodios=req.episodios, estados=0, pares=0,
+                                    evaluacion=ev, tabla={}, pesos=red.a_bytes(), parametros=red.parametros,
+                                )
+                                sesion.add(a)
+                            await sesion.commit()
+                            if estado_final == "listo":
+                                red.info = dict(config)
+                                _tablas[a.id] = red
+                except Exception as e:
+                    log.warning("No se pudo guardar la red: %s", e)
+        if estado_final == "listo":
+            datos = None
+            if entrenamiento_id is not None:
+                try:
+                    async with Sesion() as sesion:
+                        e = await sesion.get(TrucoEntrenamiento, entrenamiento_id, options=[selectinload(TrucoEntrenamiento.agentes)])
+                        datos = _entrenamiento_json(e)
+                except Exception:
+                    datos = None
+            yield _sse({"type": "fin", "entrenamiento": datos, "segundos": time.perf_counter() - t0})
+
+    return StreamingResponse(
+        eventos(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
 
 
 # --- Faroles y explotabilidad ------------------------------------------------------
