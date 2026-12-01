@@ -1,5 +1,6 @@
-import { Brain, Drama, History, Sigma, Spade } from "lucide-react";
+import { Brain, Drama, History, Sigma, Spade, Trophy } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { getModels } from "../../lib/api";
 import { listarRivales, type Rival } from "../../lib/truco";
 import Segmentado from "../ui/Segmentado";
 import { EncabezadoVista } from "../ui/Vista";
@@ -9,8 +10,9 @@ import Mesa from "./Mesa";
 import Faroles from "./Faroles";
 import MonteCarlo from "./MonteCarlo";
 import OffPolicy from "./OffPolicy";
+import Torneo from "./Torneo";
 
-type Pestana = "mesa" | "entrenar" | "faroles" | "evaluar" | "historial";
+type Pestana = "mesa" | "entrenar" | "faroles" | "evaluar" | "torneo" | "historial";
 
 const RESERVA: Rival[] = [
   { id: "heuristico", nombre: "Heurístico", descripcion: "", agente: null },
@@ -39,13 +41,20 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
       .catch(() => setRivales(RESERVA));
   }, []);
   useEffect(recargarRivales, [recargarRivales]);
+  // Los modelos de Ollama, para jugar contra un LLM (si Ollama no responde, la opción no aparece).
+  const [modelos, setModelos] = useState<string[]>([]);
+  useEffect(() => {
+    getModels()
+      .then((m) => setModelos(m.map((x) => x.name).filter((n) => !n.includes("embedding"))))
+      .catch(() => setModelos([]));
+  }, []);
 
   return (
     <div className="flex h-full flex-col px-3 pb-3 max-lg:h-auto">
       <EncabezadoVista
         capitulo="RL"
         titulo="Truco"
-        descripcion="Un truco escrito desde cero como entorno: jugá, entrená agentes con tablas Q, mirá cómo mienten y estimá cuánto vale cada política."
+        descripcion="Un truco escrito desde cero como entorno: jugá, entrená agentes con tablas Q, mirá cómo mienten, evaluá políticas y enfrentalas con un LLM."
         acciones={
           <Segmentado
             etiqueta="Sección del truco"
@@ -56,13 +65,14 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
               { valor: "entrenar", etiqueta: "Entrenar", icono: <Brain aria-hidden /> },
               { valor: "faroles", etiqueta: "Faroles", icono: <Drama aria-hidden /> },
               { valor: "evaluar", etiqueta: "Evaluar", icono: <Sigma aria-hidden /> },
+              { valor: "torneo", etiqueta: "Torneo", icono: <Trophy aria-hidden /> },
               { valor: "historial", etiqueta: "Historial", icono: <History aria-hidden /> },
             ]}
           />
         }
       />
       <div hidden={pestana !== "mesa"} className="flex min-h-0 flex-1 flex-col">
-        <Mesa activa={activa && pestana === "mesa"} rivales={rivales} rival={rival} onRival={setRival} />
+        <Mesa activa={activa && pestana === "mesa"} rivales={rivales} rival={rival} onRival={setRival} modelos={modelos} />
       </div>
       {visitadas.has("entrenar") && (
         <div hidden={pestana !== "entrenar"} className="flex min-h-0 flex-1 flex-col">
@@ -102,6 +112,11 @@ export default function Truco({ activa = true }: { activa?: boolean }) {
           <div hidden={evaluar !== "off"} className="flex min-h-0 flex-1 flex-col">
             <OffPolicy rivales={rivales} />
           </div>
+        </div>
+      )}
+      {visitadas.has("torneo") && (
+        <div hidden={pestana !== "torneo"} className="flex min-h-0 flex-1 flex-col">
+          <Torneo activa={activa && pestana === "torneo"} rivales={rivales} modelos={modelos} />
         </div>
       )}
       {visitadas.has("historial") && (

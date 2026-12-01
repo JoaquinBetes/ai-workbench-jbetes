@@ -81,11 +81,13 @@ export default function Mesa({
   rivales,
   rival,
   onRival,
+  modelos,
 }: {
   activa: boolean;
   rivales: Rival[];
   rival: string;
   onRival: (id: string) => void;
+  modelos: string[];
 }) {
   const [aPuntos, setAPuntos] = useState<"15" | "30">("15");
   const [estado, setEstado] = useState<EstadoPartido | null>(null);
@@ -189,7 +191,7 @@ export default function Mesa({
         }
       >
         <Seccion titulo="Rival">
-          <SelectorRival rivales={rivales} valor={rival} onCambio={onRival} />
+          <SelectorRival rivales={rivales} valor={rival} onCambio={onRival} modelos={modelos} />
         </Seccion>
         <Seccion titulo="A cuántos">
           <Segmentado
@@ -226,7 +228,7 @@ export default function Mesa({
           <h2 className="panel-title">Mesa</h2>
           {mano && (
             <span className="panel-meta ml-auto" aria-live="polite">
-              {mano.terminada ? "mano terminada" : mano.turno === "yo" ? "te toca" : "juega el rival…"}
+              {ocupado && estado?.llm ? "el rival está pensando…" : mano.terminada ? "mano terminada" : mano.turno === "yo" ? "te toca" : "juega el rival…"}
             </span>
           )}
         </div>
@@ -257,7 +259,7 @@ export default function Mesa({
         )}
       </section>
 
-      <Inspector mano={mano} rivales={rivales} asesor={asesor} onAsesor={setAsesor} consejo={consejo} />
+      <Inspector mano={mano} rivales={rivales} asesor={asesor} onAsesor={setAsesor} consejo={consejo} estado={estado} />
     </div>
   );
 }
@@ -309,6 +311,12 @@ function Tablero({
             </p>
           ) : (
             <p className="hint">{mano.terminada ? "Así quedaron sus cartas." : "Sus cartas no se ven: el agente tampoco las ve."}</p>
+          )}
+          {estado.razones_rival.length > 0 && (
+            <p className="prosa mt-1 max-w-[60ch] text-small text-ink-2" key={estado.razones_rival.length}>
+              <span className="text-muted">{estado.razones_rival.at(-1)!.texto}: </span>
+              {estado.razones_rival.at(-1)!.razon}
+            </p>
           )}
         </div>
       </div>
@@ -415,7 +423,9 @@ function Inspector({
   asesor,
   onAsesor,
   consejo,
+  estado,
 }: {
+  estado: EstadoPartido | null;
   mano: Observacion | null;
   rivales: Rival[];
   asesor: string;
@@ -496,6 +506,27 @@ function Inspector({
                   ))}
                 </select>
                 {asesor && <PanelConsejo consejo={consejo} terminada={mano.terminada} />}
+              </section>
+            )}
+            {estado?.llm && (
+              <section className="space-y-2 px-4 py-3" aria-label="Lo que dijo el LLM">
+                <h3 className="label">Lo que dijo el LLM en esta mano</h3>
+                {estado.razones_rival.length === 0 ? (
+                  <p className="hint">Todavía no decidió nada en esta mano.</p>
+                ) : (
+                  <ol className="space-y-1.5">
+                    {estado.razones_rival.map((r, i) => (
+                      <li key={i} className="text-label">
+                        <span className="text-accent">{r.texto}</span> <span className="prosa text-ink-2">— {r.razon}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                <p className="hint">
+                  {estado.llm.decisiones} decisiones en el partido
+                  {estado.llm.segundos_por_decision !== null && ` · ${estado.llm.segundos_por_decision.toFixed(1).replace(".", ",")} s cada una`}
+                  {estado.llm.respaldos > 0 && ` · ${estado.llm.respaldos} jugó el heurístico porque el modelo no respondió`}
+                </p>
               </section>
             )}
             <section className="px-4 py-3" aria-label="Historia de la mano">

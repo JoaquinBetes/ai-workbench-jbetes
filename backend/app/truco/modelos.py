@@ -88,3 +88,19 @@ class TrucoAgente(Base):
     creado: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     entrenamiento: Mapped[TrucoEntrenamiento] = relationship(back_populates="agentes")
+
+
+class TrucoTorneo(Base):
+    """Un torneo todos contra todos: quiénes jugaron y cómo salió."""
+
+    __tablename__ = "truco_torneos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    participantes: Mapped[list] = mapped_column(JSON)
+    repartos: Mapped[int] = mapped_column(Integer)
+    semilla: Mapped[int | None] = mapped_column(Integer)
+    resultado: Mapped[dict | None] = mapped_column(JSON)
+    llm: Mapped[dict | None] = mapped_column(JSON)
+    estado: Mapped[str] = mapped_column(String(20), default="corriendo")
+    segundos: Mapped[float | None]
+    creado: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

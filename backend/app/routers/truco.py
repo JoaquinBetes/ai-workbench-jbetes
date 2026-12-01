@@ -27,6 +27,12 @@ Faroles y explotabilidad
 Off-policy
   POST   /truco/offpolicy                   V de π con manos jugadas por b: importance sampling (SSE)
 
+Torneo
+  POST   /truco/torneo                      todos contra todos con repartos duplicados, Elo y Bradley-Terry (SSE)
+  GET    /truco/torneos                     torneos guardados
+
+Un LLM de Ollama ("llm:<modelo>", "~p" para que razone) juega en la mesa y en el torneo.
+
 Una política se nombra "aleatorio", "heuristico" o "agente:<id>" (greedy), con modificadores
 opcionales: "~t<τ>" softmax de temperatura τ (agentes) y "~e<ε>" mezcla con el azar.
 
@@ -57,19 +63,28 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from itertools import count
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from ollama import AsyncClient
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-
 from sqlalchemy.orm import selectinload
 
 from ..db import Sesion
+from ..ollama_client import get_ollama
 from ..truco import agente as ag
 from ..truco import faroles as fa
+from ..truco import llm as lm
 from ..truco import offpolicy as op
 from ..truco import politicas as pl
-from ..truco.modelos import TrucoAgente, TrucoEntrenamiento, TrucoMano, TrucoPartido
+from ..truco import torneo as tor
+from ..truco.modelos import (
+    TrucoAgente,
+    TrucoEntrenamiento,
+    TrucoMano,
+    TrucoPartido,
+    TrucoTorneo,
+)
 from ..truco.montecarlo import Estimacion, simular
 from ..truco.motor import Partido
 from ..truco.rivales import DESCRIPCIONES, POLITICAS
@@ -101,6 +116,8 @@ async def _tabla(agente_id: int) -> ag.TablaQ:
 
 async def _politica(nombre: str) -> pl.Politica:
     """Arma una política por su nombre: "heuristico", "agente:7", "agente:7~t0.5", "heuristico~e0.2"…"""
+    if lm.es_llm(nombre):
+        raise HTTPException(status_code=422, detail="Un LLM juega en la mesa y en el torneo; acá hace falta saber π(a|s) o jugar miles de manos.")
     try:
         pl.parsear(nombre)
     except ValueError as e:
@@ -108,6 +125,14 @@ async def _politica(nombre: str) -> pl.Politica:
     agente_id = pl.id_agente(nombre)
     tabla = await _tabla(agente_id) if agente_id is not None else None
     return pl.construir(nombre, tabla)
+
+
+def _jugador_llm(nombre: str, ollama: AsyncClient) -> lm.JugadorLLM:
+    try:
+        modelo, pensar = lm.parsear_llm(nombre)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    return lm.JugadorLLM(ollama, modelo, pensar=pensar)
 
 
 def _nombre_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
@@ -132,10 +157,11 @@ def _agente_json(a: TrucoAgente, e: TrucoEntrenamiento) -> dict:
 class Mesa:
     """Un partido en juego: el motor, la política del rival y su fila en la base."""
 
-    def __init__(self, id_: int, rival: str, politica: pl.Politica, a_puntos: int, semilla: int | None):
+    def __init__(self, id_: int, rival: str, politica, a_puntos: int, semilla: int | None):
         self.id = id_
         self.rival = rival
-        self.politica = politica
+        self.politica = politica  # pl.Politica o lm.JugadorLLM
+        self.razones: list[dict] = []  # lo que dijo el LLM en la mano actual
         self.partido = Partido(a_puntos=a_puntos, semilla=semilla)
         self.rng = random.Random(None if semilla is None else semilla + 1)
         self.db_id: int | None = None
@@ -167,14 +193,23 @@ def _estado(mesa: Mesa) -> dict:
         "ganador": None if p.ganador is None else ("yo" if p.ganador == YO else "rival"),
         "mano": mano.observacion(YO) if mano else None,
         "aviso": mesa.aviso,
+        "razones_rival": mesa.razones,
+        "llm": mesa.politica.estadisticas() if isinstance(mesa.politica, lm.JugadorLLM) else None,
     }
 
 
-def _jugar_rival(mesa: Mesa) -> None:
-    """El rival actúa mientras sea su turno."""
+async def _jugar_rival(mesa: Mesa) -> None:
+    """El rival actúa mientras sea su turno (si es un LLM, cada decisión es una consulta a Ollama)."""
     mano = mesa.partido.mano_actual
     while mano and not mano.terminada and mano.actor() == RIVAL:
-        mano.aplicar(RIVAL, mesa.politica(mano.observacion(RIVAL, con_eventos=False), mesa.rng))
+        obs = mano.observacion(RIVAL, con_eventos=False)
+        if isinstance(mesa.politica, lm.JugadorLLM):
+            accion, razon = await mesa.politica.decidir(obs, mesa.rng)
+            if razon:
+                mesa.razones.append({"accion": accion, "texto": lm._texto_accion(accion), "razon": razon})
+        else:
+            accion = mesa.politica(obs, mesa.rng)
+        mano.aplicar(RIVAL, accion)
 
 
 async def _guardar_partido(mesa: Mesa) -> None:
@@ -231,7 +266,8 @@ async def _cerrar_mano(mesa: Mesa) -> None:
 async def _repartir(mesa: Mesa) -> None:
     mesa.partido.repartir()
     mesa.mano_guardada = False
-    _jugar_rival(mesa)  # si el rival es mano, ya hace lo suyo
+    mesa.razones = []
+    await _jugar_rival(mesa)  # si el rival es mano, ya hace lo suyo
     await _cerrar_mano(mesa)
 
 
@@ -268,16 +304,16 @@ def _descripcion_agente(a: TrucoAgente, e: TrucoEntrenamiento) -> str:
 
 
 class PartidoEntrada(BaseModel):
-    rival: str = Field("heuristico", max_length=40, description="aleatorio | heuristico | agente:<id>")
+    rival: str = Field("heuristico", max_length=70, description="aleatorio | heuristico | agente:<id> | llm:<modelo>")
     a_puntos: int = Field(15, description="15 o 30")
     semilla: int | None = None
 
 
 @router.post("/partidos")
-async def empezar(req: PartidoEntrada):
+async def empezar(req: PartidoEntrada, request: Request):
     if req.a_puntos not in (15, 30):
         raise HTTPException(status_code=422, detail="El partido es a 15 o a 30.")
-    politica = await _politica(req.rival)
+    politica = _jugador_llm(req.rival, get_ollama(request)) if lm.es_llm(req.rival) else await _politica(req.rival)
     mesa = Mesa(next(_ids), req.rival, politica, req.a_puntos, req.semilla)
     _mesas[mesa.id] = mesa
     while len(_mesas) > MAX_EN_MEMORIA:  # los más viejos se van
@@ -306,7 +342,7 @@ async def accionar(id_: int, req: AccionEntrada):
         mano.aplicar(YO, req.accion)
     except ValueError:
         raise HTTPException(status_code=422, detail="Esa acción no está permitida ahora.") from None
-    _jugar_rival(mesa)
+    await _jugar_rival(mesa)
     await _cerrar_mano(mesa)
     return _estado(mesa)
 
@@ -711,3 +747,134 @@ async def offpolicy(req: OffPolicyEntrada):
             yield _sse({"type": "error", "message": str(e)})
 
     return StreamingResponse(eventos(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# --- Torneo ------------------------------------------------------------------------
+
+
+class TorneoEntrada(BaseModel):
+    participantes: list[str] = Field(..., min_length=2, max_length=4)
+    repartos: int = Field(50, ge=5, le=2_000, description="repartos por cruce; cada uno se juega dos veces cambiando de asiento")
+    semilla: int | None = 33
+
+
+def _jugar_cruce(tabla: tor.Tabla, jugadores: list, i: int, j: int, desde: int, hasta: int, semilla: int) -> None:
+    for k in range(desde, hasta):
+        c0, c1, mano, puntos = tor.reparto(semilla, k)
+        rng = random.Random(semilla * 7919 + k * 31 + i * 7 + j)
+        g = tor.jugar_sync(tor.nueva(c0, c1, mano, puntos), (jugadores[i], jugadores[j]), rng)
+        tabla.registrar(i, j, g)
+        g = tor.jugar_sync(tor.nueva(c0, c1, mano, puntos), (jugadores[j], jugadores[i]), rng)
+        tabla.registrar(j, i, g)
+
+
+@router.post("/torneo")
+async def torneo(req: TorneoEntrada, request: Request):
+    if len(set(req.participantes)) != len(req.participantes):
+        raise HTTPException(status_code=422, detail="Hay un participante repetido.")
+    llms = [p for p in req.participantes if lm.es_llm(p)]
+    if len(llms) > 1:
+        raise HTTPException(status_code=422, detail="Un solo LLM por torneo: dos modelos no entran juntos en la VRAM y cambiarlos en cada jugada es muy lento.")
+    if llms and req.repartos > 100:
+        raise HTTPException(status_code=422, detail="Con un LLM, hasta 100 repartos por cruce (cada decisión es una consulta al modelo).")
+    jugadores = [_jugador_llm(p, get_ollama(request)) if lm.es_llm(p) else await _politica(p) for p in req.participantes]
+    semilla = req.semilla if req.semilla is not None else random.randrange(1 << 20)
+    n = len(jugadores)
+    cruces = [(i, j) for i in range(n) for j in range(i + 1, n)]
+
+    async def eventos() -> AsyncIterator[str]:
+        t0 = time.perf_counter()
+        tabla = tor.Tabla(nombres=list(req.participantes))
+        torneo_id: int | None = None
+        try:
+            async with Sesion() as sesion:
+                fila = TrucoTorneo(participantes=list(req.participantes), repartos=req.repartos, semilla=semilla)
+                sesion.add(fila)
+                await sesion.commit()
+                torneo_id = fila.id
+        except Exception as e:
+            log.warning("No se pudo guardar el torneo: %s", e)
+        total = len(cruces) * req.repartos * 2
+        yield _sse({"type": "inicio", "torneo_id": torneo_id, "cruces": [[i, j] for i, j in cruces], "manos": total})
+        llm_jug = next((x for x in jugadores if isinstance(x, lm.JugadorLLM)), None)
+        estado = "error"
+        ultimo = 0.0
+
+        def progreso(i: int, j: int) -> str:
+            return _sse(
+                {
+                    "type": "progreso",
+                    "cruce": [i, j],
+                    "manos": tabla.manos,
+                    "total": total,
+                    "resumen": tabla.resumen(),
+                    "llm": llm_jug.estadisticas() if llm_jug else None,
+                    "segundos": time.perf_counter() - t0,
+                }
+            )
+
+        try:
+            for i, j in cruces:
+                con_llm = isinstance(jugadores[i], lm.JugadorLLM) or isinstance(jugadores[j], lm.JugadorLLM)
+                if not con_llm:
+                    for desde in range(0, req.repartos, 100):
+                        hasta = min(req.repartos, desde + 100)
+                        await asyncio.to_thread(_jugar_cruce, tabla, jugadores, i, j, desde, hasta, semilla)
+                        if time.perf_counter() - ultimo > 0.25:
+                            ultimo = time.perf_counter()
+                            yield progreso(i, j)
+                else:
+                    for k in range(req.repartos):
+                        c0, c1, mano, puntos = tor.reparto(semilla, k)
+                        rng = random.Random(semilla * 7919 + k * 31 + i * 7 + j)
+                        g = await tor.jugar_async(tor.nueva(c0, c1, mano, puntos), (jugadores[i], jugadores[j]), rng)
+                        tabla.registrar(i, j, g)
+                        g = await tor.jugar_async(tor.nueva(c0, c1, mano, puntos), (jugadores[j], jugadores[i]), rng)
+                        tabla.registrar(j, i, g)
+                        yield progreso(i, j)
+                yield progreso(i, j)
+            estado = "listo"
+        except asyncio.CancelledError:
+            estado = "cancelado"
+            raise
+        except Exception as e:
+            yield _sse({"type": "error", "message": str(e)})
+        finally:
+            if torneo_id is not None:
+                try:
+                    async with Sesion() as sesion:
+                        f = await sesion.get(TrucoTorneo, torneo_id)
+                        if f:
+                            f.resultado, f.estado = tabla.resumen(), estado
+                            f.llm = llm_jug.estadisticas() if llm_jug else None
+                            f.segundos = time.perf_counter() - t0
+                            await sesion.commit()
+                except Exception as e:
+                    log.warning("No se pudo cerrar el torneo: %s", e)
+        if estado == "listo":
+            yield _sse({"type": "fin", "resumen": tabla.resumen(), "llm": llm_jug.estadisticas() if llm_jug else None, "segundos": time.perf_counter() - t0})
+
+    return StreamingResponse(eventos(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.get("/torneos")
+async def torneos():
+    try:
+        async with Sesion() as sesion:
+            filas = (await sesion.scalars(select(TrucoTorneo).order_by(TrucoTorneo.id.desc()).limit(30))).all()
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"La base de datos no responde: {e}") from None
+    return [
+        {
+            "id": t.id,
+            "participantes": t.participantes,
+            "repartos": t.repartos,
+            "semilla": t.semilla,
+            "resultado": t.resultado,
+            "llm": t.llm,
+            "estado": t.estado,
+            "segundos": t.segundos,
+            "creado": t.creado.isoformat() if t.creado else None,
+        }
+        for t in filas
+    ]
