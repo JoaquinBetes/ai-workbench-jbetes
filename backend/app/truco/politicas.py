@@ -7,6 +7,7 @@ tiene `distribucion(obs) -> [(accion, p), ...]` y se puede llamar como antes:
 
 Nombres
   "aleatorio" | "heuristico" | "agente:<id>"     la política base
+                   (un agente puede ser una tabla Q o una red: los dos dan Q(s,a))
   "<base>~t<τ>"    softmax de temperatura τ sobre Q (solo agentes):
                    π(a|s) ∝ exp(Q(s,a) / τ). Con τ → 0 es greedy; con τ grande, casi al azar.
   "<base>~e<ε>"    mezcla ε: con probabilidad ε elige al azar entre las permitidas.
@@ -23,11 +24,19 @@ import math
 import random
 import re
 from collections.abc import Callable
+from typing import Protocol
 
 from . import agente as ag
 from .rivales import heuristico
 
 Distribucion = list[tuple[str, float]]
+
+
+class ValoresQ(Protocol):
+    """Una tabla Q o una red: los Q(s,a) que tiene para la situación (None si no sabe nada)."""
+
+    def fila(self, obs: dict) -> dict[str, float] | None: ...
+
 _RNG_FIJO = random.Random(0)  # el heurístico no usa azar: se le pasa uno cualquiera
 
 PATRON = re.compile(r"^(aleatorio|heuristico|agente:\d+)(?:~([te])(\d+(?:\.\d+)?))?$")
@@ -66,12 +75,12 @@ def dist_heuristico(obs: dict) -> Distribucion:
     return [(heuristico(obs, _RNG_FIJO), 1.0)]
 
 
-def dist_greedy(tabla: ag.TablaQ) -> Callable[[dict], Distribucion]:
-    """La acción de mayor Q entre las ya vistas (empates repartidos). Situación nueva: heurístico."""
+def dist_greedy(tabla: ValoresQ) -> Callable[[dict], Distribucion]:
+    """La acción de mayor Q entre las ya vistas (empates repartidos). Situación nueva: heurístico.
+    (Una red siempre tiene Q para todas las permitidas.)"""
 
     def dist(obs: dict) -> Distribucion:
-        s = ag.estado(obs)
-        fila = tabla.q.get(s)
+        fila = tabla.fila(obs)
         opciones = ag.acciones(obs)
         vistas = [a for a in opciones if fila and a in fila]
         if not vistas:
@@ -83,13 +92,12 @@ def dist_greedy(tabla: ag.TablaQ) -> Callable[[dict], Distribucion]:
     return dist
 
 
-def dist_softmax(tabla: ag.TablaQ, tau: float) -> Callable[[dict], Distribucion]:
+def dist_softmax(tabla: ValoresQ, tau: float) -> Callable[[dict], Distribucion]:
     """π(a|s) ∝ exp(Q(s,a)/τ) entre las acciones ya vistas, igual que la greedy (con τ → 0 son
     la misma política). Situación nueva: heurístico."""
 
     def dist(obs: dict) -> Distribucion:
-        s = ag.estado(obs)
-        fila = tabla.q.get(s)
+        fila = tabla.fila(obs)
         opciones = [a for a in ag.acciones(obs) if fila and a in fila]
         if not opciones:
             return dist_heuristico(obs)
@@ -137,8 +145,8 @@ def id_agente(nombre: str) -> int | None:
     return int(base[7:]) if base.startswith("agente:") and base[7:].isdigit() else None
 
 
-def construir(nombre: str, tabla: ag.TablaQ | None = None) -> Politica:
-    """Arma la política de un nombre. Para un agente hay que pasar su tabla."""
+def construir(nombre: str, tabla: ValoresQ | None = None) -> Politica:
+    """Arma la política de un nombre. Para un agente hay que pasar su tabla Q o su red."""
     base, modo, v = parsear(nombre)
     if base == "aleatorio":
         dist = dist_aleatorio
