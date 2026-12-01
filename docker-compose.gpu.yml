@@ -1,0 +1,12 @@
+# La GPU para el contenedor del workbench (la red neuronal del Truco entrena ahí).
+# Necesita el NVIDIA Container Toolkit en el servidor; ver "GPU en Docker" en el README.
+# Para usarlo siempre: echo "COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml" >> .env
+services:
+  workbench:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

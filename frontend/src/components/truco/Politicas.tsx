@@ -154,9 +154,13 @@ export function SelectorRival({
           </select>
           {agenteElegido && (
             <p className="hint">
-              Entrenado contra {NOMBRE_RIVAL_ENTRENAMIENTO[agenteElegido.rival]?.toLowerCase() ?? nombrePolitica(agenteElegido.rival, rivales)} con{" "}
-              {NOMBRE_ALGORITMO[agenteElegido.algoritmo]}. Rinde <RindeAgente agente={agenteElegido} /> puntos por mano. Si nunca vio la situación, juega como el
-              heurístico.
+              {agenteElegido.tipo === "red" ? "Red neuronal entrenada" : "Entrenado"} contra{" "}
+              {NOMBRE_RIVAL_ENTRENAMIENTO[agenteElegido.rival]?.toLowerCase() ?? nombrePolitica(agenteElegido.rival, rivales)} con {NOMBRE_ALGORITMO[agenteElegido.algoritmo]}
+              {agenteElegido.config?.objetivo === "partido" ? `, para ganar partidos a ${agenteElegido.config.a_puntos}` : ""}. Rinde{" "}
+              <RindeAgente agente={agenteElegido} /> puntos por mano.{" "}
+              {agenteElegido.tipo === "red"
+                ? "Siempre tiene una opinión, también en situaciones que nunca vio."
+                : "Si nunca vio la situación, juega como el heurístico."}
             </p>
           )}
         </div>
@@ -192,17 +196,20 @@ export function ControlPolitica({
   valor,
   onCambio,
   sinModificador = false,
+  etiqueta,
 }: {
   id: string;
   rivales: Rival[];
   valor: string;
   onCambio: (spec: string) => void;
   sinModificador?: boolean;
+  /** Nombre accesible, si no hay un <label> que apunte al id. */
+  etiqueta?: string;
 }) {
   const { base } = partirPolitica(valor);
   return (
     <div className="space-y-2.5">
-      <SelectPolitica id={id} rivales={rivales} valor={base} onCambio={onCambio} />
+      <SelectPolitica id={id} rivales={rivales} valor={base} onCambio={onCambio} etiqueta={etiqueta} />
       {!sinModificador && base !== "aleatorio" && <ControlModificador id={`${id}-modo`} spec={valor} onCambio={onCambio} />}
     </div>
   );
@@ -215,6 +222,7 @@ export function SelectPolitica({
   valor,
   onCambio,
   conLLM = false,
+  etiqueta,
 }: {
   id: string;
   rivales: Rival[];
@@ -222,11 +230,12 @@ export function SelectPolitica({
   onCambio: (id: string) => void;
   /** Suma la opción "llm" (el que llama arma el nombre con el modelo). */
   conLLM?: boolean;
+  etiqueta?: string;
 }) {
   const fijas = rivales.filter((r) => !r.agente);
   const agentes = rivales.filter((r) => r.agente);
   return (
-    <select id={id} className="field field--mono w-full" value={valor === "llm" ? "llm" : partirPolitica(valor).base} onChange={(e) => onCambio(e.target.value)}>
+    <select id={id} aria-label={etiqueta} className="field field--mono w-full" value={valor === "llm" ? "llm" : partirPolitica(valor).base} onChange={(e) => onCambio(e.target.value)}>
       <optgroup label="Políticas fijas">
         {fijas.map((r) => (
           <option key={r.id} value={r.id}>

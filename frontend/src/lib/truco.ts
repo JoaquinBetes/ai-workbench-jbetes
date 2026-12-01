@@ -86,7 +86,7 @@ export function partirLLM(spec: string): { modelo: string; pensar: boolean } {
 
 export type Evaluacion = { media: number; margen: number; ganadas: number; n: number };
 
-/** Un agente guardado: una foto de la tabla Q en un momento del entrenamiento. */
+/** Un agente guardado: una foto de la tabla Q (o una red) en un momento del entrenamiento. */
 export type Agente = {
   id: number;
   politica: string;
@@ -97,7 +97,10 @@ export type Agente = {
   episodios: number;
   estados: number;
   pares: number;
-  evaluacion: { heuristico: Evaluacion; aleatorio: Evaluacion };
+  evaluacion: { heuristico: Evaluacion; aleatorio: Evaluacion; partidos?: EvalPartidos };
+  tipo?: "tabla" | "red";
+  parametros?: number | null;
+  config?: ConfigRed | null;
 };
 
 /** Una política para la mesa o para Monte Carlo: fija ("heuristico") o un agente ("agente:7"). */
@@ -186,13 +189,15 @@ export type PartidoGuardado = {
   estado: "en_juego" | "ganado" | "perdido" | "abandonado";
   creado: string | null;
 };
-export type OpcionConsejo = { accion: string; abstracta: string; q: number | null; n: number };
+export type OpcionConsejo = { accion: string; abstracta: string; q: number | null; n: number | null };
 export type Consejo = {
   estado: string | null;
   descripcion: [string, string][];
   opciones: OpcionConsejo[];
   elige: string | null;
   conocido: boolean;
+  /** Solo si el agente es una red: para qué aprendió (sus Q se leen distinto). */
+  red?: { objetivo: ObjetivoRed };
 };
 export const verConsejo = (partido: number, agente: number) =>
   fetch(`/api/truco/partidos/${partido}/consejo?agente=${agente}`).then(json<Consejo>);
@@ -248,6 +253,8 @@ export type PuntoCurva = {
 
 export type Entrenamiento = {
   id: number;
+  tipo?: "tabla" | "red";
+  config?: ConfigRed | null;
   algoritmo: Algoritmo;
   rival: string;
   episodios: number;
@@ -313,6 +320,7 @@ export async function* entrenar(pedido: PedidoEntrenamiento, signal?: AbortSigna
 }
 
 export const listarEntrenamientos = () => fetch("/api/truco/entrenamientos").then(json<Entrenamiento[]>);
+export const listarRedes = () => fetch("/api/truco/entrenamientos?tipo=red").then(json<EntrenamientoRed[]>);
 export const borrarEntrenamiento = async (id: number) => {
   const res = await fetch(`/api/truco/entrenamientos/${id}`, { method: "DELETE" });
   if (!res.ok) await json(res);
@@ -325,6 +333,85 @@ export type Aprendido = {
   truco: FilaDecision[];
 };
 export const verAprendido = (agente: number) => fetch(`/api/truco/agentes/${agente}/aprendido`).then(json<Aprendido>);
+
+// --- Red neuronal --------------------------------------------------------------------
+
+export type AlgoritmoRed = "monte_carlo" | "q_learning";
+export const NOMBRE_ALGORITMO_RED: Record<AlgoritmoRed, string> = { monte_carlo: "Monte Carlo", q_learning: "Q-Learning (DQN)" };
+export type ObjetivoRed = "puntos" | "partido";
+export type TamanoRed = "chica" | "mediana" | "grande";
+export const NEURONAS: Record<TamanoRed, number[]> = { chica: [128, 128], mediana: [256, 256], grande: [512, 512, 256] };
+
+export type Dispositivo = { tipo: "cuda" | "cpu" | null; nombre: string; memoria_gb: number | null };
+export type EvalPartidos = { ganados: number; margen: number; n: number; manos_por_partido: number };
+
+export type ConfigRed = {
+  objetivo: ObjetivoRed;
+  a_puntos: number;
+  forma?: boolean;
+  capas: TamanoRed;
+  neuronas: number[];
+  paralelos: number;
+  lote: number;
+  memoria: number;
+  epsilon_inicial: number;
+  sincronizar: number;
+  dispositivo?: Dispositivo;
+  parametros?: number;
+};
+
+export type PuntoRed = {
+  n: number;
+  heuristico: Evaluacion;
+  aleatorio: Evaluacion;
+  partidos: EvalPartidos | null;
+  perdida: number | null;
+  epsilon: number;
+  manos: number;
+  decisiones: number;
+  pasos: number;
+  segundos: number;
+  segundos_juego: number;
+  segundos_red: number;
+  memoria_gpu_mb: number | null;
+};
+
+export type EntrenamientoRed = Omit<Entrenamiento, "curva" | "algoritmo"> & { algoritmo: AlgoritmoRed; curva: PuntoRed[]; config: ConfigRed };
+
+export type PedidoRed = {
+  algoritmo: AlgoritmoRed;
+  objetivo: ObjetivoRed;
+  a_puntos: number;
+  forma: boolean;
+  rival: string;
+  episodios: number;
+  capas: TamanoRed;
+  lr: number;
+  epsilon: number;
+  semilla: number | null;
+};
+
+export type EventoRed =
+  | { type: "inicio"; entrenamiento_id: number | null; episodios: number; dispositivo: Dispositivo; parametros: number }
+  | { type: "progreso"; punto: PuntoRed }
+  | { type: "aviso"; message: string }
+  | { type: "fin"; entrenamiento: EntrenamientoRed | null; segundos: number }
+  | { type: "error"; message: string };
+
+export async function* entrenarRed(pedido: PedidoRed, signal?: AbortSignal): AsyncGenerator<EventoRed> {
+  yield* leerSSE<EventoRed>(await post("/api/truco/red/entrenar", pedido), signal);
+}
+export const verDispositivo = () => fetch("/api/truco/red/dispositivo").then(json<Dispositivo>);
+
+/** Cómo cambia lo que piensa la red con el tanteador (filas: mis puntos; columnas: los del rival). */
+export type Tanteador = {
+  a_puntos: number;
+  valor: number[][];
+  abre: number[][];
+  falta: Record<string, number[][]>;
+  manos_falta: Record<string, [number, string][]>;
+};
+export const verTanteador = (agente: number) => fetch(`/api/truco/agentes/${agente}/tanteador`).then(json<Tanteador>);
 
 // --- Faroles, explotabilidad y off-policy -------------------------------------------
 

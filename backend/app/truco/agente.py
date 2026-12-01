@@ -145,6 +145,10 @@ class TablaQ:
     q: dict[str, dict[str, float]] = field(default_factory=dict)
     n: dict[str, dict[str, int]] = field(default_factory=dict)
 
+    def fila(self, obs: dict) -> dict[str, float] | None:
+        """Los Q(s,a) que conoce para la situación (como la red, pero solo de lo ya visto)."""
+        return self.q.get(estado(obs))
+
     def valor(self, s: str, a: str) -> float:
         return self.q.get(s, {}).get(a, 0.0)
 

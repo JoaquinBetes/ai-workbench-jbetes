@@ -587,12 +587,18 @@ function PanelConsejo({ consejo, terminada }: { consejo: Consejo | null; termina
                   />
                 )}
               </span>
-              <span className="col-span-2 text-[12px] text-muted">visto {o.n} veces</span>
+              {o.n !== null && <span className="col-span-2 text-[12px] text-muted">visto {o.n} veces</span>}
             </li>
           );
         })}
       </ul>
-      <p className="hint">Q(s,a): cuántos puntos espera sacar de acá al final de la mano si elige esa acción y después juega como aprendió.</p>
+      <p className="hint">
+        {consejo.red?.objetivo === "partido"
+          ? "Q(s,a) ≈ 2 · P(ganar el partido) − 1 si elige esa acción y después juega como aprendió: +1 es ganarlo seguro, −1 perderlo."
+          : consejo.red
+            ? "Q(s,a): cuántos puntos espera sacar de acá al final de la mano si elige esa acción y después juega como aprendió. La red tiene una opinión aunque nunca haya visto esta situación."
+            : "Q(s,a): cuántos puntos espera sacar de acá al final de la mano si elige esa acción y después juega como aprendió."}
+      </p>
     </div>
   );
 }

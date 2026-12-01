@@ -207,7 +207,7 @@ export default function Entrenar({
               { valor: "otra", etiqueta: "Una política fija" },
             ]}
           />
-          {rival !== "propio" && <ControlPolitica id="ent-rival" rivales={rivales} valor={rival} onCambio={setRival} />}
+          {rival !== "propio" && <ControlPolitica id="ent-rival" rivales={rivales} etiqueta="Política del rival" valor={rival} onCambio={setRival} />}
           <p className="hint">
             {rival === "propio"
               ? "Los dos jugadores usan y actualizan la misma tabla: el rival mejora a la par."
@@ -418,8 +418,11 @@ export default function Entrenar({
   );
 }
 
-/** Tres vistas de la tabla Q: el valor al empezar la mano y qué contesta a un envido y a un truco. */
-function LoAprendido({ datos }: { datos: Aprendido }) {
+/**
+ * Tres vistas de la tabla Q (o de la red): el valor al empezar la mano y qué contesta a un
+ * envido y a un truco. En una red no hay visitas: cada celda promedia situaciones de muestra.
+ */
+export function LoAprendido({ datos, unidad = "visitas" }: { datos: Aprendido; unidad?: "visitas" | "situaciones" }) {
   const valores = datos.inicio.valores.flat().filter((v): v is number => v !== null);
   const tope = Math.max(0.25, ...valores.map(Math.abs));
   return (
@@ -449,7 +452,7 @@ function LoAprendido({ datos }: { datos: Aprendido }) {
                     <td
                       key={j}
                       className="num px-2 py-1 text-right text-ink"
-                      title={`${datos.inicio.visitas[i][j]} visitas`}
+                      title={`${datos.inicio.visitas[i][j]} ${unidad}`}
                       style={
                         v === null
                           ? undefined
@@ -465,13 +468,23 @@ function LoAprendido({ datos }: { datos: Aprendido }) {
           </table>
         </div>
       </div>
-      <TablaDecision titulo="Cuando le cantan envido (solo envido), por sus tantos" filas={datos.envido} acciones={["quiero", "no_quiero", "envido", "real_envido", "falta_envido"]} />
-      <TablaDecision titulo="Cuando le cantan truco en la primera, por su mejor carta" filas={datos.truco} acciones={["quiero", "no_quiero", "retruco", "envido", "real_envido", "falta_envido"]} />
+      <TablaDecision
+        titulo="Cuando le cantan envido (solo envido), por sus tantos"
+        filas={datos.envido}
+        acciones={["quiero", "no_quiero", "envido", "real_envido", "falta_envido"]}
+        unidad={unidad}
+      />
+      <TablaDecision
+        titulo="Cuando le cantan truco en la primera, por su mejor carta"
+        filas={datos.truco}
+        acciones={["quiero", "no_quiero", "retruco", "envido", "real_envido", "falta_envido"]}
+        unidad={unidad}
+      />
     </div>
   );
 }
 
-function TablaDecision({ titulo, filas, acciones }: { titulo: string; filas: FilaDecision[]; acciones: string[] }) {
+function TablaDecision({ titulo, filas, acciones, unidad }: { titulo: string; filas: FilaDecision[]; acciones: string[]; unidad: string }) {
   return (
     <div>
       <h4 className="label mb-1">{titulo}</h4>
@@ -503,7 +516,7 @@ function TablaDecision({ titulo, filas, acciones }: { titulo: string; filas: Fil
                 {acciones.map((a) => {
                   const v = f.valores[a];
                   return (
-                    <td key={a} className={`num px-2 py-1 text-right ${a === f.elige ? "text-accent" : "text-ink"}`} title={v?.n ? `${v.n} visitas` : "sin visitas"}>
+                    <td key={a} className={`num px-2 py-1 text-right ${a === f.elige ? "text-accent" : "text-ink"}`} title={v?.n ? `${v.n} ${unidad}` : `sin ${unidad}`}>
                       {v?.q === null || v?.q === undefined ? "·" : signo(v.q)}
                     </td>
                   );
