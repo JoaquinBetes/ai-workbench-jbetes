@@ -50,6 +50,7 @@ ai-workbench-jbetes/
 │                               POST /api/truco/explotar   explotabilidad (SSE)
 │                               POST /api/truco/offpolicy  importance sampling (SSE)
 │                               POST /api/truco/torneo     torneo con Elo y Bradley-Terry (SSE)
+│                               POST /api/truco/red/entrenar  entrenar una red neuronal (SSE)
 ├── frontend/
 │   ├── package.json
 │   ├── vite.config.ts          en desarrollo reenvía /api al backend
@@ -116,7 +117,7 @@ diferencia temporal) y se aplican a un problema propio: el Truco argentino.
 - [x] **T2 — El agente aprende:** tablas Q entrenadas con control Monte Carlo, SARSA o Q-Learning, contra sí mismo o contra una política fija; curvas de aprendizaje, fotos del agente para jugarle y Q(s,a) de cada decisión en la mesa
 - [x] **T3 — Mentir:** políticas estocásticas (temperatura y azar), mapa de cantos y faroles, explotabilidad comparada y evaluación off-policy con importance sampling
 - [x] **T4 — Contra el LLM:** un modelo de Ollama juega en la mesa con salidas estructuradas (y explica cada jugada); torneo todos contra todos con repartos duplicados, Elo y Bradley-Terry
-- [ ] **T5 — Red neuronal en la GPU:** partido completo a 30, con falta envido
+- [x] **T5 — Red neuronal en la GPU:** Q(s,a) con una red (Monte Carlo y DQN), muchas mesas en paralelo, y el partido entero a 15 o a 30 como episodio
 
 ## Interfaz
 
@@ -247,6 +248,29 @@ El torneo admite hasta cuatro participantes y un solo LLM (dos modelos no entran
 VRAM), con hasta 100 repartos por cruce si hay un LLM. Cada reparto se juega dos veces cambiando
 de asiento. Se guarda en `truco_torneos`.
 
+### Red neuronal
+
+En Entrenar → Red neuronal, Q(s,a) la da una red (torch) en vez de una tabla. Recibe la
+observación entera codificada en 109 números (las cartas por su jerarquía, las bazas, los
+cantos, los tantos del rival si los dijo y lo que le falta a cada uno para ganar) y devuelve
+Q de las 12 acciones; las no permitidas se tapan. Generaliza: tiene opinión en situaciones que
+nunca vio.
+
+- `red.py` (solo numpy): rasgos, la red ya entrenada (juega en la mesa, el torneo, Faroles y
+  Evaluar como `agente:<id>`), lo que aprendió y los mapas del tanteador.
+- `entrenar_red.py` (torch): 128 mesas en paralelo con una sola pasada de la red por turno,
+  memoria de repetición, Huber y Adam. Monte Carlo (objetivo G) o Q-Learning con red objetivo
+  y Double DQN.
+- **Objetivo puntos:** episodio = mano, R = puntos (como la tabla). **Objetivo partido:** episodio
+  = partido a 15 o a 30, R = ±1 al final. Con la recompensa intermedia basada en un potencial
+  Φ(s) = diferencia en el partido / a cuánto se juega, la política óptima es la misma y aprende
+  mucho más rápido.
+- El tanteador entra como "puntos que faltan": una red de partidos a 30 sirve para uno a 15.
+- Las redes se guardan en `truco_agentes` (pesos en npz; migración `0005`).
+
+Entrena en la GPU si torch la ve; si no, en la CPU. El motor del juego está en Python y corre
+en la CPU, así que buena parte del tiempo se va en jugar: la interfaz muestra cuánto.
+
 ## Desarrollo (en el servidor, con VS Code Remote)
 
 Requisitos: `uv`, Node.js 22+ y Docker (para Postgres).
@@ -288,4 +312,24 @@ App: `http://<servidor>:8501`. Arranca sola cuando se prende el servidor, junto 
 (`ai-workbench-db`, con los datos en el volumen `datos-db`).
 
 Para actualizar después de cambios: `docker compose up -d --build`.
+
+### GPU en Docker (para la red neuronal)
+
+Sin esto la red entrena igual, en la CPU. Una vez, en el servidor, instalar el NVIDIA
+Container Toolkit:
+```bash
+curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+  | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+  | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+Y que Compose sume `docker-compose.gpu.yml` siempre:
+```bash
+echo "COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml" >> .env
+docker compose up -d --build
+```
+La imagen pesa varios GB más por torch con CUDA.
 Logs: `docker compose logs -f`.
